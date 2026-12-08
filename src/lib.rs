@@ -36,6 +36,7 @@
 //! # Ok::<(), recommend::RecommendError>(())
 //! ```
 
+mod ease;
 mod error;
 mod evaluate;
 mod feedback;
@@ -43,8 +44,10 @@ mod ids;
 mod interactions;
 mod item_knn;
 mod popularity;
+mod scored;
 mod traits;
 
+pub use ease::{EASE, FittedEASE};
 pub use error::{RecommendError, Result};
 pub use evaluate::{RankingReport, evaluate};
 pub use feedback::{Explicit, Feedback, Implicit};

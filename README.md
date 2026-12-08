@@ -17,6 +17,8 @@ machine learning on feature data.
 - **`Interactions`**, the data models learn from. It takes your own id types, and keeps what people
   did (clicks, plays, purchases) apart from what they said (ratings).
 - **`ItemKNN`**: people who chose this also chose that.
+- **`EASE`**: learns how all items relate at once. More accurate than `ItemKNN` on MovieLens, for
+  catalogues of up to tens of thousands of items.
 - **`Popularity`**: the baseline to beat, and a fallback for people with no history.
 - **`evaluate`**: recall and NDCG on what people went on to choose.
 
@@ -46,7 +48,7 @@ fn try_it(events: &[(u64, &'static str)]) -> recommend::Result<()> {
 
 ## Roadmap
 
-- **Implicit feedback:** EASE and ALS
+- **Implicit feedback:** ALS, for catalogues too big for EASE
 - **Explicit feedback:** a bias baseline, matrix factorisation and rating metrics
 - **Hybrid:** models that also use what you know about users and items
 - **Sequential:** what comes next in a session

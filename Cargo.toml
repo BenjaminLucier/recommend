@@ -24,6 +24,9 @@ exclude = [
 ]
 
 [dependencies]
+# The matrix inverse in EASE, pure Rust and internal: no faer type is public. Default features are
+# off to leave out sparse solvers, random matrices and .npy files.
+faer = { version = "0.24.4", default-features = false, features = ["std", "linalg", "rayon"] }
 thiserror = "2.0.21"
 
 [lints.rust]

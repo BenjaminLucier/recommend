@@ -151,6 +151,17 @@ impl<U, I, F: Feedback> Interactions<U, I, F> {
         (0..self.n_users()).map(|user| &self.item_numbers[self.range(user)])
     }
 
+    /// Each item's users, as numbers, in item order.
+    pub(crate) fn users_by_item(&self) -> Vec<Vec<usize>> {
+        let mut users = vec![Vec::new(); self.n_items()];
+        for (user, history) in self.item_numbers_by_user().enumerate() {
+            for &item in history {
+                users[item].push(user);
+            }
+        }
+        users
+    }
+
     /// Every interaction's item, as a number: a position in `items()`.
     pub(crate) fn item_numbers(&self) -> &[usize] {
         &self.item_numbers

@@ -1,4 +1,4 @@
-"""Checks ItemKNN and evaluate against implicit, NumPy and SciPy on real data, and times them.
+"""Checks ItemKNN, EASE and evaluate against implicit, NumPy and SciPy on real data, and times them.
 
 Usage: uv run bench.py [ml-1m] [ml-20m] [gowalla]
 """
@@ -17,6 +17,9 @@ from prepare import SOURCES, prepare
 HERE = Path(__file__).parent
 K = 10
 N_NEIGHBORS = 20
+L2 = 500
+# gowalla has far too many items for it.
+EASE_DATASETS = ("ml-1m", "ml-20m")
 RECORD = np.dtype([("key", "<u4"), ("item", "<u4"), ("score", "<f8")])
 
 
@@ -78,11 +81,41 @@ def expected_scores(histories: csr_matrix, similar: csr_matrix, users: np.ndarra
     return table
 
 
+def expected_ease_scores(histories: csr_matrix, users: np.ndarray) -> np.ndarray:
+    """Each user's K best EASE scores, with NumPy's inverse. Scores of 0 and below don't count."""
+    gram = (histories.T @ histories).toarray()
+    gram[np.diag_indices_from(gram)] += L2
+    weights = np.linalg.inv(gram)
+    weights /= -np.diag(weights).copy()
+    np.fill_diagonal(weights, 0)
+    table = np.zeros((histories.shape[0], K))
+    for chunk in np.array_split(users, len(users) // 2000 + 1):
+        own = histories[chunk]
+        scores = own @ weights
+        scores[own.nonzero()] = 0
+        best = -np.sort(-np.partition(scores, -K, axis=1)[:, -K:], axis=1)
+        table[chunk] = np.maximum(best, 0)
+    return table
+
+
+def check_model(
+    path: Path, report: dict, expected: np.ndarray, relevant: csr_matrix
+) -> tuple[float, float]:
+    """The largest differences in the recommendations' scores, and in their recall and NDCG."""
+    recommended = np.fromfile(path, RECORD)
+    users = recommended["key"]
+    score_gap = np.abs(top(users, recommended["score"], len(expected), K) - expected).max()
+    starts = np.flatnonzero(np.diff(users, prepend=-1))
+    ranks = np.arange(len(users)) - np.repeat(starts, np.diff(starts, append=len(users)))
+    recall, ndcg = metrics(users, recommended["item"], ranks, relevant)
+    return score_gap, max(abs(recall - report["recall"]), abs(ndcg - report["ndcg"]))
+
+
 def bench(name: str) -> None:
     folder = prepare(name)
-    args = [folder, str(K), str(N_NEIGHBORS)]
-    ours = run(HERE / "rust/target/release/reference", *args)
-    implicit = run(sys.executable, HERE / "implicit_knn.py", *args)
+    binary = HERE / "rust/target/release/reference"
+    knn = run(binary, folder, str(K), "knn", str(N_NEIGHBORS))
+    implicit = run(sys.executable, HERE / "implicit_knn.py", folder, str(K), str(N_NEIGHBORS))
 
     train, test = (
         np.fromfile(folder / f"{part}.bin", "<u4").reshape(-1, 2) for part in ("train", "test")
@@ -92,7 +125,6 @@ def bench(name: str) -> None:
     histories = csr_matrix((np.ones(len(pairs)), pairs.T), shape=(n_users, n_items))
     relevant = relevant_items(train, test, (n_users, n_items))
     similar = np.fromfile(folder / "similar.bin", RECORD)
-    recommended = np.fromfile(folder / "recommended.bin", RECORD)
     theirs = np.load(folder / "implicit.npz")
 
     # The same neighbour similarities as implicit, leaving out each item itself.
@@ -102,54 +134,57 @@ def bench(name: str) -> None:
         top(similar["key"], similar["score"], n_items, N_NEIGHBORS)
         - top(keys[other], theirs["data"][other], n_items, N_NEIGHBORS)
     ).max()
-
-    # The same scores as multiplying the matrices.
     matrix = csr_matrix(
         (similar["score"], (similar["key"], similar["item"])), shape=(n_items, n_items)
     )
-    score_gap = np.abs(
-        top(recommended["key"], recommended["score"], n_users, K)
-        - expected_scores(histories, matrix, theirs["users"])
-    ).max()
-
-    # The same recall and NDCG, from the same recommendations.
-    starts = np.flatnonzero(np.diff(recommended["key"], prepend=-1))
-    ranks = np.arange(len(recommended)) - np.repeat(
-        starts, np.diff(starts, append=len(recommended))
-    )
-    recall, ndcg = metrics(recommended["key"], recommended["item"], ranks, relevant)
-    metric_gap = max(abs(recall - ours["knn"]["recall"]), abs(ndcg - ours["knn"]["ndcg"]))
+    expected = expected_scores(histories, matrix, theirs["users"])
+    gaps = [similarity_gap, *check_model(folder / "knn.bin", knn["report"], expected, relevant)]
+    differ = max(gaps) > 1e-9
 
     rows, ranks = np.nonzero(theirs["items"] >= 0)
     implicit_recall, implicit_ndcg = metrics(
         theirs["users"][rows], theirs["items"][rows, ranks], ranks, relevant
     )
+    results = [
+        ("`Popularity`", knn["popularity"], None),
+        ("`ItemKNN`", knn["report"], knn),
+        ("implicit's kNN", {"recall": implicit_recall, "ndcg": implicit_ndcg}, implicit),
+    ]
 
     print(
-        f"\n{name}: {ours['n_users']:,} users, {ours['n_items']:,} items, "
-        f"{ours['n_interactions']:,} interactions, longest history "
-        f"{np.diff(histories.indptr).max():,}; {ours['knn']['n_users']:,} users scored, "
-        f"{ours['knn']['n_skipped']:,} skipped"
+        f"\n{name}: {knn['n_users']:,} users, {knn['n_items']:,} items, "
+        f"{knn['n_interactions']:,} interactions, longest history "
+        f"{np.diff(histories.indptr).max():,}; {knn['report']['n_users']:,} users scored, "
+        f"{knn['report']['n_skipped']:,} skipped"
     )
     print(
-        f"largest differences: similarity {similarity_gap:.1e}, score {score_gap:.1e}, "
-        f"metric {metric_gap:.1e}"
-    )
-    print(f"Interactions::implicit {ours['load_s']:.2f} s, evaluate {ours['evaluate_s']:.2f} s\n")
-    print("| model | recall@10 | NDCG@10 | fit | recommend, per user | peak memory |")
-    print("| --- | --- | --- | --- | --- | --- |")
-    popularity = ours["popularity"]
-    print(f"| `Popularity` | {popularity['recall']:.4f} | {popularity['ndcg']:.4f} | | | |")
-    for label, result, scores in [
-        ("`ItemKNN`", ours, (recall, ndcg)),
-        ("implicit", implicit, (implicit_recall, implicit_ndcg)),
-    ]:
-        print(
-            f"| {label} | {scores[0]:.4f} | {scores[1]:.4f} | {result['fit_s']:.2f} s "
-            f"| {result['recommend_us']:.0f} µs | {result['peak_mb']:,.0f} MB |"
+        "ItemKNN's largest differences: similarity {:.1e}, score {:.1e}, metric {:.1e}".format(
+            *gaps
         )
+    )
 
-    if max(similarity_gap, score_gap, metric_gap) > 1e-9:
+    if name in EASE_DATASETS:
+        ease = run(binary, folder, str(K), "ease", str(L2))
+        expected = expected_ease_scores(histories, theirs["users"])
+        gaps = check_model(folder / "ease.bin", ease["report"], expected, relevant)
+        # Its weights are f32, so its scores are only that close.
+        differ |= gaps[0] > 1e-5 or gaps[1] > 1e-9
+        results.append(("`EASE`", ease["report"], ease))
+        print("EASE's largest differences: score {:.1e}, metric {:.1e}".format(*gaps))
+
+    print("\n| model | recall@10 | NDCG@10 | fit | recommend, per user | peak memory |")
+    print("| --- | --- | --- | --- | --- | --- |")
+    for label, scores, usage in results:
+        cells = ["", "", ""]
+        if usage:
+            cells = [
+                f"{usage['fit_s']:.2f} s",
+                f"{usage['recommend_us']:.0f} µs",
+                f"{usage['peak_mb']:,.0f} MB",
+            ]
+        print(f"| {label} | {scores['recall']:.4f} | {scores['ndcg']:.4f} | {' | '.join(cells)} |")
+
+    if differ:
         raise SystemExit(f"{name}: results differ")
 
 

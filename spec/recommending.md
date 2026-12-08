@@ -1,6 +1,6 @@
 ---
-code: [src/traits.rs, src/popularity.rs, src/item_knn.rs]
-tests: [tests/popularity.rs, tests/item_knn.rs]
+code: [src/traits.rs, src/popularity.rs, src/item_knn.rs, src/ease.rs, src/scored.rs]
+tests: [tests/popularity.rs, tests/item_knn.rs, tests/ease.rs]
 ---
 # Recommending
 
@@ -17,6 +17,9 @@ for people with no history.
 chose the other, measured by cosine similarity. An item's score is the sum of its similarities to
 the items in the history.
 
+`EASE` learns a weight from every item to every other, all together. An item's score is the sum of
+the weights from the items in the history. It is for catalogues of up to tens of thousands of items.
+
 ## Rules
 - Items in the history are never recommended.
 - Items the model doesn't know are ignored, and repeats in the history count once.
@@ -26,8 +29,13 @@ the items in the history.
 - A model for implicit feedback can't be fitted on ratings: it doesn't compile.
 - `ItemKNN` keeps each item's 20 nearest neighbours unless told otherwise. An item is never its own
   neighbour.
-- `ItemKNN` has nothing for an empty history.
+- `ItemKNN` and `EASE` have nothing for an empty history.
+- `EASE` only recommends items with a score above 0.
+- `EASE` refuses more than 20,000 items unless told otherwise.
 
 ## Not obvious
+`EASE` has an item limit because its memory grows with the square of the catalogue. Without one, a
+million items would take the machine down instead of giving an error.
+
 Neighbours are kept per item in the history, as Python's implicit does. An item can only be
 recommended if it is among the nearest neighbours of something in the history.

@@ -5,7 +5,11 @@
 # Unmaintained crates and yanked versions fail too, not just vulnerabilities.
 unmaintained = "all"
 yanked = "deny"
-ignore = []
+ignore = [
+    # paste is unmaintained (archived, finished). It's a proc macro that faer's gemm uses at compile
+    # time only; nothing of it runs in recommend. Drop this once gemm moves off it.
+    { id = "RUSTSEC-2024-0436", reason = "compile-time only, via faer's gemm" },
+]
 
 [licenses]
 # Permissive licenses compatible with distributing under MIT OR Apache-2.0.
