@@ -11,6 +11,19 @@ pub enum RecommendError {
     #[error("no interactions to fit on")]
     EmptyInput,
 
+    /// A setting or argument outside its valid range.
+    #[error("invalid {name}: {reason}")]
+    InvalidParameter {
+        /// The setting, as in `n_neighbors` for `with_n_neighbors`, or the argument.
+        name: &'static str,
+        /// What is required of it.
+        reason: &'static str,
+    },
+
+    /// No user in the test data could be scored, so there is nothing to average.
+    #[error("no test user can be scored: none has a history and a new, known item to find")]
+    NothingToEvaluate,
+
     /// A rating that is NaN or infinite.
     #[error("non-finite rating {value} at row {row}")]
     NonFiniteRating {

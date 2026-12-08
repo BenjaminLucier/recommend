@@ -25,6 +25,7 @@
 //! ```
 
 mod error;
+mod evaluate;
 mod feedback;
 mod ids;
 mod interactions;
@@ -32,6 +33,7 @@ mod popularity;
 mod traits;
 
 pub use error::{RecommendError, Result};
+pub use evaluate::{RankingReport, evaluate};
 pub use feedback::{Explicit, Feedback, Implicit};
 pub use interactions::Interactions;
 pub use popularity::{FittedPopularity, Popularity};

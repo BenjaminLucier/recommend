@@ -1,0 +1,25 @@
+---
+code: [src/evaluate.rs]
+tests: [tests/evaluate.rs]
+---
+# Evaluating
+
+Check whether a model finds the items people went on to choose.
+
+## How it works
+Split the rows by time, fit on the past, and compare the model's top k for each user with what they
+chose next. The report has recall, NDCG, and how many users were scored and skipped.
+
+## Rules
+- An item is relevant if the user chose it in the test data, hadn't before, and it is in the
+  training data.
+- Recall divides by all of a user's relevant items, even when there are more than k.
+- NDCG divides by the best possible list of k.
+- Both are averaged over users, so a busy user counts as much as a quiet one.
+- Users with no history or no relevant items are skipped and counted.
+- If every user is skipped, it is an error, not a score of 0.
+
+## Not obvious
+- Models always rank everything they know. Ranking a small random sample is faster, but can put a
+  worse model ahead.
+- There is no random split, because it lets the model learn from the future.
