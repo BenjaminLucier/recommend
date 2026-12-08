@@ -8,6 +8,8 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.1] - 2026-12-07
+
 ### Added
 
 - `Interactions`, from implicit feedback or ratings
