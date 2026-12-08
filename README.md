@@ -14,26 +14,39 @@ machine learning on feature data.
 
 ## What's here
 
-`Interactions`, the data every model will learn from. It takes your own id types, and keeps what
-people did (clicks, plays, purchases) apart from what they said (ratings), so a model for one can't
-be fitted on the other.
+- **`Interactions`**, the data models learn from. It takes your own id types, and keeps what people
+  did (clicks, plays, purchases) apart from what they said (ratings).
+- **`ItemKNN`**: people who chose this also chose that.
+- **`Popularity`**: the baseline to beat, and a fallback for people with no history.
+- **`evaluate`**: recall and NDCG on what people went on to choose.
+
+Models recommend from a history of items, not a user id. New users and today's activity work
+without fitting again.
+
+## Example
 
 ```rust
-use recommend::Interactions;
+use recommend::{Fit, Interactions, ItemKNN, Recommend, evaluate};
 
-fn main() -> recommend::Result<()> {
-    let plays = Interactions::implicit([("ana", "dune"), ("ana", "alien"), ("ben", "dune")]);
-    println!("{} users, {} items", plays.n_users(), plays.n_items());
+/// `(user, item)` pairs, oldest first.
+fn try_it(events: &[(u64, &'static str)]) -> recommend::Result<()> {
+    let (past, recent) = events.split_at(events.len() * 9 / 10);
+    let train = Interactions::implicit(past.iter().copied());
+    let test = Interactions::implicit(recent.iter().copied());
 
-    let ratings = Interactions::explicit([("ana", "dune", 5.0), ("ben", "dune", 3.5)])?;
-    println!("{} ratings", ratings.n_interactions());
+    let model = ItemKNN::new().fit(&train)?;
+    println!("{}", evaluate(&model, &train, &test, 10)?);
+
+    for recommendation in model.recommend(&["dune", "alien"], 10) {
+        println!("{} {:.3}", recommendation.item, recommendation.score);
+    }
     Ok(())
 }
 ```
 
 ## Roadmap
 
-- **Implicit feedback:** popularity, item neighbours and ranking metrics first, then EASE and ALS
+- **Implicit feedback:** EASE and ALS
 - **Explicit feedback:** a bias baseline, matrix factorisation and rating metrics
 - **Hybrid:** models that also use what you know about users and items
 - **Sequential:** what comes next in a session

@@ -141,6 +141,16 @@ impl<U, I, F: Feedback> Interactions<U, I, F> {
         self.items.as_slice()
     }
 
+    /// The items' numbering.
+    pub(crate) fn item_ids(&self) -> &Ids<I> {
+        &self.items
+    }
+
+    /// Each user's items, as numbers, in user order.
+    pub(crate) fn item_numbers_by_user(&self) -> impl Iterator<Item = &[usize]> {
+        (0..self.n_users()).map(|user| &self.item_numbers[self.range(user)])
+    }
+
     /// Every interaction's item, as a number: a position in `items()`.
     pub(crate) fn item_numbers(&self) -> &[usize] {
         &self.item_numbers

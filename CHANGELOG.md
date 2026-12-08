@@ -13,3 +13,4 @@ the commit history.
 - `Interactions`, from implicit feedback or ratings
 - `Fit` and `Recommend`, and the `Popularity` baseline
 - `evaluate`, for recall@k and NDCG@k
+- `ItemKNN`, item neighbours by cosine similarity
