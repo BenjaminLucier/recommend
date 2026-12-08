@@ -8,7 +8,7 @@ description = "Recommender systems for Rust."
 readme = "README.md"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/BenjaminLucier/recommend"
-keywords = ["recommender", "recommendation", "collaborative-filtering", "recsys", "ml"]
+keywords = ["recommender", "recommendation", "machine-learning", "recsys", "ml"]
 categories = ["science", "algorithms"]
 # The package is the library, its tests, the README, the changelog and the licences.
 exclude = [
