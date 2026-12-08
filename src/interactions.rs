@@ -1,0 +1,217 @@
+use std::borrow::Borrow;
+use std::hash::Hash;
+use std::ops::Range;
+
+use crate::ids::Ids;
+use crate::{Explicit, Feedback, Implicit, RecommendError, Result};
+
+/// Who interacted with what: the data every model learns from.
+///
+/// `U` and `I` are your own user and item ids, of any type that can be a `HashMap` key. `F` is the
+/// kind of feedback, set by the constructor: [`implicit`](Interactions::implicit) for what people
+/// did, [`explicit`](Interactions::explicit) for ratings.
+///
+/// Give the rows oldest first. Each user's items keep that order.
+///
+/// ```
+/// use recommend::Interactions;
+///
+/// let plays = Interactions::implicit([("ana", "dune"), ("ana", "alien"), ("ben", "dune")]);
+///
+/// assert_eq!((plays.n_users(), plays.n_items()), (2, 2));
+/// assert!(plays.history("ana").unwrap().eq(&["dune", "alien"]));
+/// assert!(plays.history("cleo").is_none());
+/// ```
+#[derive(Debug, Clone)]
+pub struct Interactions<U, I, F: Feedback = Implicit> {
+    users: Ids<U>,
+    items: Ids<I>,
+    /// User `u`'s interactions are positions `offsets[u]..offsets[u + 1]` of the next two.
+    offsets: Vec<usize>,
+    /// Item numbers.
+    item_numbers: Vec<usize>,
+    values: Vec<F::Value>,
+}
+
+impl<U, I> Interactions<U, I, Implicit>
+where
+    U: Clone + Eq + Hash,
+    I: Clone + Eq + Hash,
+{
+    /// Interactions from `(user, item)` pairs, such as clicks, plays or purchases.
+    ///
+    /// A repeated pair counts once, where it first appears.
+    pub fn implicit(pairs: impl IntoIterator<Item = (U, I)>) -> Self {
+        let rows = pairs.into_iter().map(|(user, item)| (user, item, ()));
+        Self::group(rows).0
+    }
+
+    /// The items a user interacted with, oldest first, or `None` for an unknown user.
+    pub fn history<Q>(&self, user: &Q) -> Option<impl Iterator<Item = &I>>
+    where
+        U: Borrow<Q>,
+        Q: Eq + Hash + ?Sized,
+    {
+        let range = self.range(self.users.find(user)?);
+        Some(self.items_at(range))
+    }
+}
+
+impl<U, I> Interactions<U, I, Explicit>
+where
+    U: Clone + Eq + Hash,
+    I: Clone + Eq + Hash,
+{
+    /// Interactions from `(user, item, rating)` triples. Any scale works.
+    ///
+    /// ```
+    /// use recommend::Interactions;
+    ///
+    /// let ratings = Interactions::explicit([("ana", "dune", 5.0), ("ana", "alien", 3.5)])?;
+    ///
+    /// assert!(ratings.ratings("ana").unwrap().eq([(&"dune", 5.0), (&"alien", 3.5)]));
+    /// # Ok::<(), recommend::RecommendError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Checked in this order, each at the first bad row:
+    ///
+    /// - `NonFiniteRating` if a rating is NaN or infinite.
+    /// - `DuplicateRating` if a user rates an item twice. Which one counts is your call: keep the
+    ///   latest, or their mean.
+    pub fn explicit(ratings: impl IntoIterator<Item = (U, I, f64)>) -> Result<Self> {
+        let mut non_finite = None;
+        let rows = ratings.into_iter().enumerate().map(|(row, rating)| {
+            if !rating.2.is_finite() && non_finite.is_none() {
+                non_finite = Some(RecommendError::NonFiniteRating {
+                    row,
+                    value: rating.2,
+                });
+            }
+            rating
+        });
+        let (interactions, repeat) = Self::group(rows);
+        if let Some(error) = non_finite {
+            return Err(error);
+        }
+        match repeat {
+            Some(Repeat { row, first_row }) => {
+                Err(RecommendError::DuplicateRating { row, first_row })
+            }
+            None => Ok(interactions),
+        }
+    }
+
+    /// The items a user rated and their ratings, oldest first, or `None` for an unknown user.
+    pub fn ratings<Q>(&self, user: &Q) -> Option<impl Iterator<Item = (&I, f64)>>
+    where
+        U: Borrow<Q>,
+        Q: Eq + Hash + ?Sized,
+    {
+        let range = self.range(self.users.find(user)?);
+        let ratings = self.values[range.clone()].iter().copied();
+        Some(self.items_at(range).zip(ratings))
+    }
+}
+
+impl<U, I, F: Feedback> Interactions<U, I, F> {
+    /// How many users there are.
+    pub fn n_users(&self) -> usize {
+        self.users().len()
+    }
+
+    /// How many different items there are.
+    pub fn n_items(&self) -> usize {
+        self.items().len()
+    }
+
+    /// How many interactions there are, with repeats counted once.
+    pub fn n_interactions(&self) -> usize {
+        self.item_numbers.len()
+    }
+
+    /// Every user, in the order they first appear.
+    pub fn users(&self) -> &[U] {
+        self.users.as_slice()
+    }
+
+    /// Every item, in the order they first appear.
+    pub fn items(&self) -> &[I] {
+        self.items.as_slice()
+    }
+
+    /// Where a user's interactions are, by the user's number.
+    fn range(&self, user: usize) -> Range<usize> {
+        self.offsets[user]..self.offsets[user + 1]
+    }
+
+    fn items_at(&self, range: Range<usize>) -> impl Iterator<Item = &I> {
+        self.item_numbers[range]
+            .iter()
+            .map(|&item| &self.items()[item])
+    }
+}
+
+/// A row with the same user and item as an earlier one.
+struct Repeat {
+    row: usize,
+    first_row: usize,
+}
+
+impl<U, I, F> Interactions<U, I, F>
+where
+    U: Clone + Eq + Hash,
+    I: Clone + Eq + Hash,
+    F: Feedback,
+{
+    /// Numbers the ids and gathers each user's rows, keeping their order and the first of any
+    /// repeats. Also returns the earliest repeat.
+    fn group(rows: impl IntoIterator<Item = (U, I, F::Value)>) -> (Self, Option<Repeat>) {
+        let mut users = Ids::new();
+        let mut items = Ids::new();
+        let rows: Vec<(usize, usize, F::Value)> = rows
+            .into_iter()
+            .map(|(user, item, value)| (users.number(user), items.number(item), value))
+            .collect();
+
+        // The sort is stable, so each user's rows stay in input order.
+        let mut by_user: Vec<usize> = (0..rows.len()).collect();
+        by_user.sort_by_key(|&row| rows[row].0);
+
+        let mut offsets = vec![0];
+        let mut item_numbers = Vec::with_capacity(rows.len());
+        let mut values = Vec::with_capacity(rows.len());
+        let mut earliest_repeat: Option<Repeat> = None;
+        // For each item, the last row kept for it. It is a repeat if that row is the same user's.
+        let mut last_kept: Vec<Option<usize>> = vec![None; items.as_slice().len()];
+
+        for user_rows in by_user.chunk_by(|&a, &b| rows[a].0 == rows[b].0) {
+            for &row in user_rows {
+                let (user, item, value) = rows[row];
+                match last_kept[item] {
+                    Some(first_row) if rows[first_row].0 == user => {
+                        if earliest_repeat.as_ref().is_none_or(|r| row < r.row) {
+                            earliest_repeat = Some(Repeat { row, first_row });
+                        }
+                    }
+                    _ => {
+                        last_kept[item] = Some(row);
+                        item_numbers.push(item);
+                        values.push(value);
+                    }
+                }
+            }
+            offsets.push(item_numbers.len());
+        }
+
+        let interactions = Self {
+            users,
+            items,
+            offsets,
+            item_numbers,
+            values,
+        };
+        (interactions, earliest_repeat)
+    }
+}

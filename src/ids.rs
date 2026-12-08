@@ -1,0 +1,46 @@
+use std::borrow::Borrow;
+use std::collections::HashMap;
+use std::hash::Hash;
+
+/// Numbers the caller's ids 0, 1, 2, ... in the order they first appear.
+#[derive(Debug, Clone)]
+pub(crate) struct Ids<T> {
+    ids: Vec<T>,
+    numbers: HashMap<T, usize>,
+}
+
+impl<T: Clone + Eq + Hash> Ids<T> {
+    pub(crate) fn new() -> Self {
+        Self {
+            ids: Vec::new(),
+            numbers: HashMap::new(),
+        }
+    }
+
+    /// The id's number, giving it the next one if it is new.
+    pub(crate) fn number(&mut self, id: T) -> usize {
+        if let Some(&number) = self.numbers.get(&id) {
+            return number;
+        }
+        let number = self.ids.len();
+        self.ids.push(id.clone());
+        self.numbers.insert(id, number);
+        number
+    }
+
+    /// The id's number, if it has one.
+    pub(crate) fn find<Q>(&self, id: &Q) -> Option<usize>
+    where
+        T: Borrow<Q>,
+        Q: Eq + Hash + ?Sized,
+    {
+        self.numbers.get(id).copied()
+    }
+}
+
+impl<T> Ids<T> {
+    /// Every id, in number order.
+    pub(crate) fn as_slice(&self) -> &[T] {
+        &self.ids
+    }
+}

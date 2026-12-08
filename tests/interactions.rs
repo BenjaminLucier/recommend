@@ -1,0 +1,80 @@
+//! What goes into `Interactions` and what comes back out.
+
+use recommend::{Interactions, RecommendError};
+
+#[test]
+fn each_users_items_keep_their_order_when_users_are_mixed() {
+    let plays = Interactions::implicit([
+        ("ben", "dune"),
+        ("ana", "heat"),
+        ("ben", "alien"),
+        ("ana", "dune"),
+    ]);
+    assert!(plays.history("ana").unwrap().eq(&["heat", "dune"]));
+    assert!(plays.history("ben").unwrap().eq(&["dune", "alien"]));
+    assert_eq!(plays.users(), ["ben", "ana"]);
+    assert_eq!(plays.items(), ["dune", "heat", "alien"]);
+}
+
+#[test]
+fn a_repeated_pair_counts_once_where_it_first_appears() {
+    let plays = Interactions::implicit([(1, 'a'), (2, 'a'), (1, 'b'), (1, 'a'), (2, 'a')]);
+    assert_eq!(plays.n_interactions(), 3);
+    assert!(plays.history(&1).unwrap().eq(&['a', 'b']));
+    assert!(plays.history(&2).unwrap().eq(&['a']));
+}
+
+#[test]
+fn owned_ids_are_looked_up_by_reference() {
+    let plays = Interactions::implicit([(String::from("ana"), 7)]);
+    assert!(plays.history("ana").unwrap().eq(&[7]));
+    assert!(plays.history("ben").is_none());
+}
+
+#[test]
+fn no_rows_is_allowed() {
+    let plays = Interactions::implicit(Vec::<(u32, u32)>::new());
+    assert_eq!(
+        (plays.n_users(), plays.n_items(), plays.n_interactions()),
+        (0, 0, 0)
+    );
+    assert!(plays.history(&1).is_none());
+}
+
+#[test]
+fn ratings_stay_with_their_items() {
+    let ratings = Interactions::explicit([(1, 'a', 5.0), (2, 'a', 0.0), (1, 'b', -1.5)]).unwrap();
+    assert!(ratings.ratings(&1).unwrap().eq([(&'a', 5.0), (&'b', -1.5)]));
+    assert!(ratings.ratings(&2).unwrap().eq([(&'a', 0.0)]));
+    assert!(ratings.ratings(&3).is_none());
+}
+
+#[test]
+fn the_first_non_finite_rating_is_refused() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let result = Interactions::explicit([(1, 'a', 5.0), (1, 'b', bad), (1, 'c', f64::NAN)]);
+        assert!(
+            matches!(result, Err(RecommendError::NonFiniteRating { row: 1, .. })),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn rating_an_item_twice_is_refused_at_the_earliest_repeat() {
+    // User 1's repeat is at row 4, but user 2's comes first, at row 3.
+    let result = Interactions::explicit([
+        (1, 'a', 5.0),
+        (2, 'a', 4.0),
+        (2, 'b', 4.0),
+        (2, 'a', 4.0),
+        (1, 'a', 1.0),
+    ]);
+    assert!(matches!(
+        result,
+        Err(RecommendError::DuplicateRating {
+            row: 3,
+            first_row: 1
+        })
+    ));
+}
