@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::hash::Hash;
 
-use crate::{Fit, Interactions, Recommend, RecommendError, Recommendation, Result};
+use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Recommendation, Result};
 
 /// Recommends what most people interacted with, the same for everyone.
 ///
@@ -40,22 +40,22 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for Popularity {
 
 /// A fitted [`Popularity`].
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FittedPopularity<I> {
     /// Every item and how many users interacted with it, most popular first.
     ranking: Vec<(I, u32)>,
 }
 
-impl<I: Eq + Hash> Recommend<I> for FittedPopularity<I> {
-    fn recommend(&self, history: &[I], k: usize) -> Vec<Recommendation<'_, I>> {
-        let seen: HashSet<&I> = history.iter().collect();
-        self.ranking
+impl<I: Clone + Eq + Hash> Recommend<I> for FittedPopularity<I> {
+    fn rank<'a>(&'a self, history: &[I]) -> Ranking<'a, I> {
+        let seen: HashSet<I> = history.iter().cloned().collect();
+        let unseen = self
+            .ranking
             .iter()
-            .filter(|(item, _)| !seen.contains(item))
-            .take(k)
-            .map(|(item, n_users)| Recommendation {
-                item,
-                score: f64::from(*n_users),
-            })
-            .collect()
+            .filter(move |(item, _)| !seen.contains(item));
+        Box::new(unseen.map(|(item, n_users)| Recommendation {
+            item,
+            score: f64::from(*n_users),
+        }))
     }
 }

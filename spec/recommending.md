@@ -1,6 +1,6 @@
 ---
-code: [src/traits.rs, src/popularity.rs, src/item_knn.rs, src/ease.rs, src/scored.rs]
-tests: [tests/popularity.rs, tests/item_knn.rs, tests/ease.rs]
+code: [src/traits.rs, src/popularity.rs, src/item_knn.rs, src/ease.rs, src/fallback.rs, src/scored.rs]
+tests: [tests/popularity.rs, tests/item_knn.rs, tests/ease.rs, tests/production.rs]
 ---
 # Recommending
 
@@ -20,10 +20,16 @@ the items in the history.
 `EASE` learns a weight from every item to every other, all together. An item's score is the sum of
 the weights from the items in the history. It is for catalogues of up to tens of thousands of items.
 
+A model can also give its whole ranking as an iterator, best first, for callers to filter or page
+through. A fallback model carries on when the first has no more.
+
 ## Rules
 - Items in the history are never recommended.
 - Items the model doesn't know are ignored, and repeats in the history count once.
-- The list is shorter than asked when the model has nothing more to suggest. It is never padded.
+- The list is shorter than asked when the model has nothing more to suggest. It is never padded,
+  unless there is a fallback.
+- A list of k is the start of the ranking.
+- A fallback's items come after the model's own, and never repeat them.
 - Fitting on no interactions is refused.
 - Ties go to the item that appeared first in the data.
 - A model for implicit feedback can't be fitted on ratings: it doesn't compile.
@@ -34,6 +40,12 @@ the weights from the items in the history. It is for catalogues of up to tens of
 - `EASE` refuses more than 20,000 items unless told otherwise.
 
 ## Not obvious
+There is no filter setting. The ranking is lazy, so filtering it costs little more than asking for a
+list, and callers already know how iterators work.
+
+A fallback's scores are lowered so its best is level with the model's worst. Otherwise `Popularity`'s
+counts would jump ahead of similarities for anyone who sorts by score.
+
 `EASE` has an item limit because its memory grows with the square of the catalogue. Without one, a
 million items would take the machine down instead of giving an error.
 

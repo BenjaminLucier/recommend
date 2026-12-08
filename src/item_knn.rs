@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use crate::ids::Ids;
-use crate::scored::{Scored, keep_best, named};
-use crate::{Fit, Interactions, Recommend, RecommendError, Recommendation, Result};
+use crate::scored::{Scored, keep_best, named, ranking};
+use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Recommendation, Result};
 
 /// Recommends items that share users with the ones in the history: people who chose this also
 /// chose that.
@@ -105,10 +105,44 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for ItemKNN {
 
 /// A fitted [`ItemKNN`].
 #[derive(Debug, Clone)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        try_from = "SavedItemKNN<I>",
+        bound(deserialize = "I: serde::Deserialize<'de> + Clone + Eq + Hash")
+    )
+)]
 pub struct FittedItemKNN<I> {
     items: Ids<I>,
     /// Each item's nearest neighbours and their similarities, most similar first.
     neighbors: Vec<Vec<Scored>>,
+}
+
+/// A saved [`FittedItemKNN`], before it is checked.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(bound = "I: serde::Deserialize<'de> + Clone + Eq + Hash")]
+struct SavedItemKNN<I> {
+    items: Ids<I>,
+    neighbors: Vec<Vec<Scored>>,
+}
+
+#[cfg(feature = "serde")]
+impl<I> TryFrom<SavedItemKNN<I>> for FittedItemKNN<I> {
+    type Error = &'static str;
+
+    fn try_from(saved: SavedItemKNN<I>) -> Result<Self, &'static str> {
+        let n_items = saved.items.as_slice().len();
+        let mut neighbors = saved.neighbors.iter().flatten();
+        if saved.neighbors.len() != n_items || neighbors.any(|n| n.item >= n_items) {
+            return Err("the neighbours don't match the items");
+        }
+        Ok(Self {
+            items: saved.items,
+            neighbors: saved.neighbors,
+        })
+    }
 }
 
 impl<I: Clone + Eq + Hash> FittedItemKNN<I> {
@@ -132,15 +166,13 @@ impl<I: Clone + Eq + Hash> FittedItemKNN<I> {
         Q: Eq + Hash + ?Sized,
     {
         let neighbors = &self.neighbors[self.items.find(item)?];
-        Some(named(
-            &neighbors[..k.min(neighbors.len())],
-            self.items.as_slice(),
-        ))
+        let named = |&scored| named(scored, self.items.as_slice());
+        Some(neighbors.iter().take(k).map(named).collect())
     }
 }
 
 impl<I: Clone + Eq + Hash> Recommend<I> for FittedItemKNN<I> {
-    fn recommend(&self, history: &[I], k: usize) -> Vec<Recommendation<'_, I>> {
+    fn rank<'a>(&'a self, history: &[I]) -> Ranking<'a, I> {
         let mut seen = HashSet::new();
         let mut scores: HashMap<usize, f64> = HashMap::new();
         for item in history.iter().filter_map(|item| self.items.find(item)) {
@@ -150,13 +182,11 @@ impl<I: Clone + Eq + Hash> Recommend<I> for FittedItemKNN<I> {
                 }
             }
         }
-        let mut best: Vec<Scored> = scores
+        let candidates = scores
             .into_iter()
-            .filter(|(item, _)| !seen.contains(item))
-            .map(|(item, score)| Scored { item, score })
-            .collect();
-        keep_best(&mut best, k);
-        named(&best, self.items.as_slice())
+            .filter(|&(item, _)| !seen.contains(&item))
+            .map(|(item, score)| Scored { item, score });
+        ranking(candidates.collect(), self.items.as_slice())
     }
 }
 

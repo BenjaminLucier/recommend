@@ -1,0 +1,81 @@
+//! Leaving items out and falling back to another model, with every model.
+
+use recommend::{EASE, Fit, Interactions, ItemKNN, Popularity, Recommend};
+
+/// a, b and c go together, a and b the most. d and e are a world of their own, and e is the more
+/// popular.
+fn data() -> Interactions<u32, char> {
+    let histories = ["ab", "ab", "abc", "de", "e"];
+    let rows = (0..).zip(histories);
+    Interactions::implicit(rows.flat_map(|(user, items)| items.chars().map(move |i| (user, i))))
+}
+
+fn models() -> [(&'static str, Box<dyn Recommend<char>>); 3] {
+    let data = data();
+    [
+        (
+            "Popularity",
+            Box::new(Popularity::new().fit(&data).unwrap()),
+        ),
+        ("ItemKNN", Box::new(ItemKNN::new().fit(&data).unwrap())),
+        (
+            "EASE",
+            Box::new(EASE::new().with_l2(1.0).fit(&data).unwrap()),
+        ),
+    ]
+}
+
+fn items(list: &[recommend::Recommendation<'_, char>]) -> String {
+    list.iter().map(|r| *r.item).collect()
+}
+
+#[test]
+fn recommend_is_the_start_of_rank() {
+    for (name, model) in models() {
+        let ranked: Vec<_> = model.rank(&['a']).collect();
+        assert_eq!(model.recommend(&['a'], usize::MAX), ranked, "{name}");
+        assert_eq!(model.recommend(&['a'], 1), ranked[..1], "{name}");
+        assert_eq!(items(&ranked[..1]), "b", "{name}");
+    }
+}
+
+#[test]
+fn the_next_best_takes_the_place_of_an_item_left_out() {
+    for (name, model) in models() {
+        let mut list = model
+            .rank(&['a'])
+            .filter(|r| !['b', 'd', 'e'].contains(r.item));
+        assert_eq!(list.next().unwrap().item, &'c', "{name}");
+        assert_eq!(list.next(), None, "{name}");
+    }
+}
+
+#[test]
+fn a_fallback_fills_the_rest_without_repeats() {
+    let data = data();
+    let popularity = Popularity::new().fit(&data).unwrap();
+    let model = ItemKNN::new().fit(&data).unwrap();
+    let alone = model.clone();
+    let model = model.with_fallback(popularity);
+
+    assert_eq!(items(&model.recommend(&['a'], 1)), "b");
+    assert_eq!(model.recommend(&['a'], 2), alone.recommend(&['a'], 2));
+
+    let list = model.recommend(&['a'], 10);
+    assert_eq!(items(&list), "bced");
+    assert_eq!(list[..2], alone.recommend(&['a'], 10));
+    assert!(list.is_sorted_by(|a, b| a.score >= b.score), "{list:?}");
+
+    let list = model.rank(&['a']).filter(|r| !['c', 'e'].contains(r.item));
+    let list: Vec<_> = list.collect();
+    assert_eq!(items(&list), "bd");
+}
+
+#[test]
+fn someone_with_no_history_gets_the_fallback_as_it_is() {
+    let data = data();
+    let popularity = Popularity::new().fit(&data).unwrap();
+    let model = ItemKNN::new().fit(&data).unwrap();
+    let model = model.with_fallback(popularity.clone());
+    assert_eq!(model.recommend(&[], 3), popularity.recommend(&[], 3));
+}

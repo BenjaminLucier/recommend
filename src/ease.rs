@@ -10,8 +10,8 @@ use faer::linalg::triangular_inverse::invert_lower_triangular;
 use faer::{Accum, Mat, Par, Spec};
 
 use crate::ids::Ids;
-use crate::scored::{Scored, keep_best, named};
-use crate::{Fit, Interactions, Recommend, RecommendError, Recommendation, Result};
+use crate::scored::{Scored, ranking};
+use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Result};
 
 /// Learns how much each item says about every other, all at once.
 ///
@@ -207,14 +207,47 @@ fn weights(inverse: &Mat<f64>) -> Vec<f32> {
 
 /// A fitted [`EASE`].
 #[derive(Debug, Clone)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        try_from = "SavedEASE<I>",
+        bound(deserialize = "I: serde::Deserialize<'de> + Clone + Eq + Hash")
+    )
+)]
 pub struct FittedEASE<I> {
     items: Ids<I>,
     /// Row `i` is what having item `i` adds to every item's score.
     weights: Vec<f32>,
 }
 
+/// A saved [`FittedEASE`], before it is checked.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(bound = "I: serde::Deserialize<'de> + Clone + Eq + Hash")]
+struct SavedEASE<I> {
+    items: Ids<I>,
+    weights: Vec<f32>,
+}
+
+#[cfg(feature = "serde")]
+impl<I> TryFrom<SavedEASE<I>> for FittedEASE<I> {
+    type Error = &'static str;
+
+    fn try_from(saved: SavedEASE<I>) -> Result<Self, &'static str> {
+        let n_items = saved.items.as_slice().len();
+        if n_items.checked_mul(n_items) != Some(saved.weights.len()) {
+            return Err("the weights don't match the items");
+        }
+        Ok(Self {
+            items: saved.items,
+            weights: saved.weights,
+        })
+    }
+}
+
 impl<I: Clone + Eq + Hash> Recommend<I> for FittedEASE<I> {
-    fn recommend(&self, history: &[I], k: usize) -> Vec<Recommendation<'_, I>> {
+    fn rank<'a>(&'a self, history: &[I]) -> Ranking<'a, I> {
         let items = self.items.as_slice();
         let mut seen = HashSet::new();
         let mut scores = vec![0.0; items.len()];
@@ -226,13 +259,11 @@ impl<I: Clone + Eq + Hash> Recommend<I> for FittedEASE<I> {
                 }
             }
         }
-        let mut best: Vec<Scored> = scores
+        let candidates = scores
             .into_iter()
             .enumerate()
-            .filter(|(item, score)| *score > 0.0 && !seen.contains(item))
-            .map(|(item, score)| Scored { item, score })
-            .collect();
-        keep_best(&mut best, k);
-        named(&best, items)
+            .filter(|&(item, score)| score > 0.0 && !seen.contains(&item))
+            .map(|(item, score)| Scored { item, score });
+        ranking(candidates.collect(), items)
     }
 }
