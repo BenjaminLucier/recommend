@@ -141,6 +141,11 @@ impl<U, I, F: Feedback> Interactions<U, I, F> {
         self.items.as_slice()
     }
 
+    /// Every interaction's item, as a number: a position in `items()`.
+    pub(crate) fn item_numbers(&self) -> &[usize] {
+        &self.item_numbers
+    }
+
     /// Where a user's interactions are, by the user's number.
     fn range(&self, user: usize) -> Range<usize> {
         self.offsets[user]..self.offsets[user + 1]

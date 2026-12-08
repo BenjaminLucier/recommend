@@ -16,7 +16,7 @@ either implicit (what people did) or explicit (ratings), and the type says which
 - A NaN or infinite rating is refused.
 - Rating the same item twice is refused.
 - Asking for an unknown user gives nothing, not an empty list.
-- No rows at all is allowed. Models will refuse it when fitted.
+- No rows at all is allowed. Models refuse it when fitted.
 
 ## Not obvious
 - An item with no rating is unknown, not rated 0. An item with no click is a weak sign of no

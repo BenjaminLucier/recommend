@@ -7,6 +7,10 @@ pub type Result<T, E = RecommendError> = std::result::Result<T, E>;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RecommendError {
+    /// There are no interactions to learn from.
+    #[error("no interactions to fit on")]
+    EmptyInput,
+
     /// A rating that is NaN or infinite.
     #[error("non-finite rating {value} at row {row}")]
     NonFiniteRating {

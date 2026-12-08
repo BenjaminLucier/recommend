@@ -11,3 +11,4 @@ the commit history.
 ### Added
 
 - `Interactions`, from implicit feedback or ratings
+- `Fit` and `Recommend`, and the `Popularity` baseline

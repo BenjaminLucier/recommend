@@ -1,0 +1,61 @@
+use std::cmp::Reverse;
+use std::collections::HashSet;
+use std::hash::Hash;
+
+use crate::{Fit, Interactions, Recommend, RecommendError, Recommendation, Result};
+
+/// Recommends what most people interacted with, the same for everyone.
+///
+/// It is the baseline: a model that can't beat it has learned nothing about taste. It is also a
+/// fallback for people with no history.
+///
+/// An item's score is how many users interacted with it. Ties go to the item that appeared first.
+#[derive(Debug, Clone, Default)]
+pub struct Popularity;
+
+impl Popularity {
+    /// There is nothing to set.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl<U, I: Clone> Fit<Interactions<U, I>> for Popularity {
+    type Fitted = FittedPopularity<I>;
+
+    fn fit(&self, data: &Interactions<U, I>) -> Result<FittedPopularity<I>> {
+        if data.n_interactions() == 0 {
+            return Err(RecommendError::EmptyInput);
+        }
+        let mut n_users = vec![0_u32; data.n_items()];
+        for &item in data.item_numbers() {
+            n_users[item] += 1;
+        }
+        let mut ranking: Vec<(I, u32)> = data.items().iter().cloned().zip(n_users).collect();
+        // Stable, so ties keep the order the items appeared in.
+        ranking.sort_by_key(|&(_, n_users)| Reverse(n_users));
+        Ok(FittedPopularity { ranking })
+    }
+}
+
+/// A fitted [`Popularity`].
+#[derive(Debug, Clone)]
+pub struct FittedPopularity<I> {
+    /// Every item and how many users interacted with it, most popular first.
+    ranking: Vec<(I, u32)>,
+}
+
+impl<I: Eq + Hash> Recommend<I> for FittedPopularity<I> {
+    fn recommend(&self, history: &[I], k: usize) -> Vec<Recommendation<'_, I>> {
+        let seen: HashSet<&I> = history.iter().collect();
+        self.ranking
+            .iter()
+            .filter(|(item, _)| !seen.contains(item))
+            .take(k)
+            .map(|(item, n_users)| Recommendation {
+                item,
+                score: f64::from(*n_users),
+            })
+            .collect()
+    }
+}
