@@ -13,7 +13,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 
 import als
-from prepare import SOURCES, prepare
+from prepare import RECORD, SOURCES, prepare, prepare_ratings
 
 HERE = Path(__file__).parent
 K = 10
@@ -25,7 +25,6 @@ EASE_DATASETS = ("ml-1m", "ml-20m")
 N_FACTORS, N_ITERATIONS, ALS_L2, UNOBSERVED_WEIGHT = 64, 8, 0.0003, 0.1
 # The NumPy version is too slow for the others.
 ALS_CHECKED = ("ml-1m",)
-RECORD = np.dtype([("key", "<u4"), ("item", "<u4"), ("score", "<f8")])
 
 
 def run(*command: str | Path) -> dict:
@@ -219,6 +218,45 @@ def bench(name: str) -> None:
         raise SystemExit(f"{name}: results differ")
 
 
+def bench_ratings(name: str) -> None:
+    folder = prepare_ratings(name)
+    ours = run(HERE / "rust/target/release/reference", folder, str(K), "ratings", "default")
+    print(f"\n{name}, ratings")
+
+    train, test, predicted = (
+        np.fromfile(folder / f"{part}.bin", RECORD)
+        for part in ("ratings-train", "ratings-test", "biased-mf")
+    )
+    # The same ratings in the same order, to compare with what the crate wrote user by user.
+    test = test[np.lexsort((test["item"], test["key"]))]
+    predicted = predicted[np.lexsort((predicted["item"], predicted["key"]))]
+    errors = predicted["score"] - test["score"]
+    gaps = [abs(np.sqrt(np.mean(errors**2)) - ours["mf"]["rmse"])]
+    gaps.append(abs(np.mean(np.abs(errors)) - ours["mf"]["mae"]))
+    if name in ALS_CHECKED:
+        _, first = np.unique(train["item"], return_index=True)
+        # The crate numbers items as they first appear, which decides where their factors start.
+        appeared = train["item"][np.sort(first)]
+        number = np.full(int(max(train["item"].max(), test["item"].max())) + 1, len(appeared))
+        number[appeared] = np.arange(len(appeared))
+        shape = (int(max(train["key"].max(), test["key"].max())) + 1, len(appeared))
+        ratings = csr_matrix((train["score"], (train["key"], number[train["item"]])), shape=shape)
+        people, items = als.fit_ratings(ratings, 32, 10, 0.05)
+        items = np.vstack([items, np.zeros(33)])  # For items that are only in the test data.
+        x, y = people[test["key"]], items[number[test["item"]]]
+        expected = train["score"].mean() + x[:, 0] + y[:, 0] + (x[:, 1:] * y[:, 1:]).sum(axis=1)
+        expected = expected.clip(train["score"].min(), train["score"].max())
+        gaps.append(np.abs(expected - predicted["score"]).max())
+    print(f"BiasedMF's largest difference: {max(gaps):.1e}\n")
+
+    print("| model | RMSE | MAE | fit |")
+    print("| --- | --- | --- | --- |")
+    for label, result in (("`Bias`", ours["bias"]), ("`BiasedMF`", ours["mf"])):
+        print(f"| {label} | {result['rmse']:.4f} | {result['mae']:.4f} | {result['fit_s']:.2f} s |")
+    if max(gaps) > 1e-6:
+        raise SystemExit(f"{name}: predictions differ")
+
+
 def main() -> None:
     names = sys.argv[1:] or list(SOURCES)
     manifest = HERE / "rust/Cargo.toml"
@@ -228,6 +266,8 @@ def main() -> None:
     )
     for name in names:
         bench(name)
+        if name != "gowalla":
+            bench_ratings(name)
 
 
 if __name__ == "__main__":

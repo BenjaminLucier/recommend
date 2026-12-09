@@ -115,6 +115,34 @@ where
     }
 }
 
+impl<U, I> Interactions<U, I, Explicit> {
+    /// Each user's ratings with the items' numbers, in user order.
+    pub(crate) fn ratings_by_user(&self) -> Vec<Vec<(usize, f64)>> {
+        let ratings = |user| {
+            let range = self.range(user);
+            let items = self.item_numbers[range.clone()].iter().copied();
+            items.zip(self.values[range].iter().copied()).collect()
+        };
+        (0..self.n_users()).map(ratings).collect()
+    }
+
+    /// Each item's ratings with the users' numbers, in item order.
+    pub(crate) fn ratings_by_item(&self) -> Vec<Vec<(usize, f64)>> {
+        let mut by_item = vec![Vec::new(); self.n_items()];
+        for (user, ratings) in self.ratings_by_user().into_iter().enumerate() {
+            for (item, rating) in ratings {
+                by_item[item].push((user, rating));
+            }
+        }
+        by_item
+    }
+
+    /// Every rating.
+    pub(crate) fn values(&self) -> &[f64] {
+        &self.values
+    }
+}
+
 impl<U, I, F: Feedback> Interactions<U, I, F> {
     /// How many users there are.
     pub fn n_users(&self) -> usize {

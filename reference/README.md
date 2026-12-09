@@ -17,6 +17,8 @@ It fails if any of these differ by more than 1e-9, 1e-5 for `EASE`'s scores, or
 - each user's `ItemKNN` scores, from multiplying the history and similarity matrices in SciPy
 - each user's `EASE` scores, with NumPy's matrix inverse
 - each user's `ALS` scores, fitted from start to finish in NumPy, on ml-1m only
+- `BiasedMF`'s predictions, fitted from start to finish in NumPy, on ml-1m only, to 1e-6
+- RMSE and MAE, from a separate NumPy version given the same predictions
 - recall and NDCG, from a separate NumPy version given the same recommendations
 
 ## Results
@@ -50,6 +52,20 @@ NDCG is 0.101 on ml-1m and, for a tenth of the users, 0.108 on ml-20m.
 On gowalla the two kNNs recommend slightly different items. Most places have few visitors, so many
 neighbours tie for the last spots and each library keeps different ones. implicit also counts an
 item as its own neighbour, and sometimes drops it in a tie and keeps another item instead.
+
+### Ratings
+
+Every rating, with each user's last fifth as the test data, and default settings.
+
+| dataset | model | RMSE | MAE | fit |
+| --- | --- | --- | --- | --- |
+| ml-1m | `Bias` | 0.9206 | 0.7236 | 0.04 s |
+| | `BiasedMF` | 0.8737 | 0.6841 | 0.19 s |
+| ml-20m | `Bias` | 0.8608 | 0.6555 | 0.70 s |
+| | `BiasedMF` | 0.7907 | 0.5992 | 3.78 s |
+
+Python's Surprise 1.1.5, run once on the same ml-1m split: its SVD has an RMSE of 0.8902 with default
+settings and 0.8686 with the best of three others. `BiasedMF` reaches 0.870 with an `l2` of 0.06.
 
 ## Datasets
 

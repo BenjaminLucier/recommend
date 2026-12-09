@@ -36,6 +36,9 @@
 //! # Ok::<(), recommend::RecommendError>(())
 //! ```
 //!
+//! For ratings, [`Bias`] and [`BiasedMF`] [`Predict`] what someone would rate an item, and
+//! [`evaluate_ratings`] measures how close they get.
+//!
 //! # In production
 //!
 //! - [`rank`](Recommend::rank) is an iterator over everything a model suggests, best first. Use
@@ -47,6 +50,8 @@
 //!   model with the version that saved it.
 
 mod als;
+mod bias;
+mod biased_mf;
 mod count;
 mod ease;
 mod error;
@@ -56,20 +61,25 @@ mod feedback;
 mod ids;
 mod interactions;
 mod item_knn;
+mod linear;
 mod popularity;
+mod random;
+mod scale;
 mod scored;
 mod traits;
 
 pub use als::{ALS, FittedALS};
+pub use bias::{Bias, FittedBias};
+pub use biased_mf::{BiasedMF, FittedBiasedMF};
 pub use ease::{EASE, FittedEASE};
 pub use error::{RecommendError, Result};
-pub use evaluate::{RankingReport, evaluate};
+pub use evaluate::{RankingReport, RatingReport, evaluate, evaluate_ratings};
 pub use fallback::WithFallback;
 pub use feedback::{Explicit, Feedback, Implicit};
 pub use interactions::Interactions;
 pub use item_knn::{FittedItemKNN, ItemKNN};
 pub use popularity::{FittedPopularity, Popularity};
-pub use traits::{Fit, Ranking, Recommend, Recommendation};
+pub use traits::{Fit, Predict, Ranking, Recommend, Recommendation};
 
 /// Compiles the README's example.
 #[cfg(doctest)]

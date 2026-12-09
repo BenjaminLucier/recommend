@@ -29,8 +29,8 @@ pub enum RecommendError {
         max_items: usize,
     },
 
-    /// No user in the test data could be scored, so there is nothing to average.
-    #[error("no test user can be scored: none has a history and a new, known item to find")]
+    /// Nothing in the test data could be scored, so there is nothing to average.
+    #[error("nothing in the test data can be scored")]
     NothingToEvaluate,
 
     /// A rating that is NaN or infinite.

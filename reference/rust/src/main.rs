@@ -9,8 +9,8 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use recommend::{
-    ALS, EASE, Fit, Interactions, ItemKNN, Popularity, RankingReport, Recommend, Recommendation,
-    evaluate,
+    ALS, Bias, BiasedMF, EASE, Fit, Interactions, ItemKNN, Popularity, Predict, RankingReport,
+    Recommend, Recommendation, evaluate, evaluate_ratings,
 };
 
 type Data = Interactions<u32, u32>;
@@ -18,9 +18,12 @@ type Data = Interactions<u32, u32>;
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [folder, k, model, setting] = args.as_slice() else {
-        anyhow::bail!("usage: reference <folder> <k> <knn|ease|als> <settings>");
+        anyhow::bail!("usage: reference <folder> <k> <knn|ease|als|ratings> <settings>");
     };
     let folder = Path::new(folder);
+    if model == "ratings" {
+        return ratings(folder);
+    }
     let k: usize = k.parse()?;
     let train = Interactions::implicit(read(&folder.join("train.bin"))?);
     let test = Interactions::implicit(read(&folder.join("test.bin"))?);
@@ -55,6 +58,61 @@ fn main() -> Result<()> {
         }
         other => anyhow::bail!("unknown model {other}"),
     }
+}
+
+/// Fits, times and evaluates the ratings models with their defaults, and writes `BiasedMF`'s
+/// predictions.
+fn ratings(folder: &Path) -> Result<()> {
+    let train = Interactions::explicit(read_ratings(&folder.join("ratings-train.bin"))?)?;
+    let test = Interactions::explicit(read_ratings(&folder.join("ratings-test.bin"))?)?;
+    let start = Instant::now();
+    let bias = Bias::new().fit(&train)?;
+    let bias_fit = start.elapsed().as_secs_f64();
+    let start = Instant::now();
+    let mf = BiasedMF::new().fit(&train)?;
+    let mf_fit = start.elapsed().as_secs_f64();
+
+    let mut file = BufWriter::new(File::create(folder.join("biased-mf.bin"))?);
+    for user in test.users() {
+        let given: Vec<(u32, f64)> = train.ratings(user).into_iter().flatten().map(own).collect();
+        let items: Vec<u32> = test
+            .ratings(user)
+            .into_iter()
+            .flatten()
+            .map(|r| *r.0)
+            .collect();
+        for (item, rating) in items.iter().zip(mf.predict(&given, &items)) {
+            file.write_all(&user.to_le_bytes())?;
+            file.write_all(&item.to_le_bytes())?;
+            file.write_all(&rating.to_le_bytes())?;
+        }
+    }
+    file.flush()?;
+
+    let bias = evaluate_ratings(&bias, &train, &test)?;
+    let mf = evaluate_ratings(&mf, &train, &test)?;
+    println!(
+        "{{\"bias\": {{\"rmse\": {}, \"mae\": {}, \"fit_s\": {bias_fit}}}, \
+         \"mf\": {{\"rmse\": {}, \"mae\": {}, \"fit_s\": {mf_fit}}}}}",
+        bias.rmse, bias.mae, mf.rmse, mf.mae,
+    );
+    Ok(())
+}
+
+fn own((item, rating): (&u32, f64)) -> (u32, f64) {
+    (*item, rating)
+}
+
+/// `(user, item, rating)` records, as `write` makes them.
+fn read_ratings(path: &Path) -> Result<Vec<(u32, u32, f64)>> {
+    let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let (records, _) = bytes.as_chunks::<16>();
+    let record = |&[a, b, c, d, e, f, g, h, ref rating @ ..]: &[u8; 16]| {
+        let user = u32::from_le_bytes([a, b, c, d]);
+        let item = u32::from_le_bytes([e, f, g, h]);
+        (user, item, f64::from_le_bytes(*rating))
+    };
+    Ok(records.iter().map(record).collect())
 }
 
 /// Fits, times and evaluates a model, and writes its recommendations to `path`.
