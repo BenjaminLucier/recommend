@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::hash::Hash;
 
 use faer::dyn_stack::{MemBuffer, MemStack};
@@ -10,7 +9,7 @@ use faer::linalg::triangular_inverse::invert_lower_triangular;
 use faer::{Accum, Mat, Par, Spec};
 
 use crate::ids::Ids;
-use crate::scored::{Scored, ranking};
+use crate::scored::positive_ranking;
 use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Result};
 
 /// Learns how much each item says about every other, all at once.
@@ -249,21 +248,17 @@ impl<I> TryFrom<SavedEASE<I>> for FittedEASE<I> {
 impl<I: Clone + Eq + Hash> Recommend<I> for FittedEASE<I> {
     fn rank<'a>(&'a self, history: &[I]) -> Ranking<'a, I> {
         let items = self.items.as_slice();
-        let mut seen = HashSet::new();
+        let known = self.items.find_all(history);
         let mut scores = vec![0.0; items.len()];
-        for item in history.iter().filter_map(|item| self.items.find(item)) {
-            if seen.insert(item) {
-                let row = &self.weights[item * items.len()..][..items.len()];
-                for (score, &weight) in scores.iter_mut().zip(row) {
-                    *score += f64::from(weight);
-                }
+        for item in &known {
+            let row = &self.weights[item * items.len()..][..items.len()];
+            for (score, &weight) in scores.iter_mut().zip(row) {
+                *score += f64::from(weight);
             }
         }
-        let candidates = scores
-            .into_iter()
-            .enumerate()
-            .filter(|&(item, score)| score > 0.0 && !seen.contains(&item))
-            .map(|(item, score)| Scored { item, score });
-        ranking(candidates.collect(), items)
+        for item in known {
+            scores[item] = 0.0;
+        }
+        positive_ranking(scores, items)
     }
 }

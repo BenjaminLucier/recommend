@@ -1,13 +1,15 @@
 //! Fits `recommend`'s models on a prepared dataset and writes what they learned. Run by `bench.py`.
 
 use std::fs::{self, File};
+use std::hint::black_box;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
+use rayon::prelude::*;
 use recommend::{
-    EASE, Fit, Interactions, ItemKNN, Popularity, RankingReport, Recommend, Recommendation,
+    ALS, EASE, Fit, Interactions, ItemKNN, Popularity, RankingReport, Recommend, Recommendation,
     evaluate,
 };
 
@@ -16,7 +18,7 @@ type Data = Interactions<u32, u32>;
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [folder, k, model, setting] = args.as_slice() else {
-        anyhow::bail!("usage: reference <folder> <k> <knn|ease> <n_neighbors|l2>");
+        anyhow::bail!("usage: reference <folder> <k> <knn|ease|als> <settings>");
     };
     let folder = Path::new(folder);
     let k: usize = k.parse()?;
@@ -38,6 +40,19 @@ fn main() -> Result<()> {
             run(&config, &train, &test, k, &folder.join("ease.bin"))?;
             Ok(())
         }
+        "als" => {
+            let settings: Vec<&str> = setting.split(',').collect();
+            let [n_factors, n_iterations, l2, unobserved_weight] = settings.as_slice() else {
+                anyhow::bail!("als takes n_factors,n_iterations,l2,unobserved_weight");
+            };
+            let config = ALS::new()
+                .with_n_factors(n_factors.parse()?)
+                .with_n_iterations(n_iterations.parse()?)
+                .with_l2(l2.parse()?)
+                .with_unobserved_weight(unobserved_weight.parse()?);
+            run(&config, &train, &test, k, &folder.join("als.bin"))?;
+            Ok(())
+        }
         other => anyhow::bail!("unknown model {other}"),
     }
 }
@@ -45,7 +60,7 @@ fn main() -> Result<()> {
 /// Fits, times and evaluates a model, and writes its recommendations to `path`.
 fn run<C>(config: &C, train: &Data, test: &Data, k: usize, path: &Path) -> Result<C::Fitted>
 where
-    C: Fit<Data, Fitted: Recommend<u32>>,
+    C: Fit<Data, Fitted: Recommend<u32> + Sync>,
 {
     let start = Instant::now();
     let model = config.fit(train)?;
@@ -56,13 +71,20 @@ where
         .iter()
         .filter_map(|user| Some((*user, train.history(user)?.copied().collect())))
         .collect();
-    let start = Instant::now();
-    let recommended: Vec<_> = histories
+    // Time about 2,000 of them one by one, evenly spread, then use every core for the results.
+    let sample: Vec<_> = histories
         .iter()
+        .step_by(histories.len().div_ceil(2000))
+        .collect();
+    let start = Instant::now();
+    for (_, history) in &sample {
+        black_box(model.recommend(history, k));
+    }
+    let recommend = start.elapsed().as_secs_f64() * 1e6 / f64::from(u32::try_from(sample.len())?);
+    let recommended: Vec<_> = histories
+        .par_iter()
         .map(|(_, history)| model.recommend(history, k))
         .collect();
-    let recommend =
-        start.elapsed().as_secs_f64() * 1e6 / f64::from(u32::try_from(histories.len())?);
     let users = histories.iter().map(|(user, _)| *user);
     write(path, users.zip(recommended))?;
 

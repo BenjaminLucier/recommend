@@ -2,6 +2,9 @@ use std::collections::HashSet;
 use std::fmt;
 use std::hash::Hash;
 
+use rayon::prelude::*;
+
+use crate::count::as_f64;
 use crate::{Interactions, Recommend, RecommendError, Result};
 
 /// Measures how well a model finds the items people went on to choose.
@@ -10,6 +13,8 @@ use crate::{Interactions, Recommend, RecommendError, Result};
 /// `test`, the model gets their history from `train` and recommends `k` items out of everything it
 /// knows. Those are compared with the user's *relevant* items: the ones in `test` that are new to
 /// them.
+///
+/// It uses every core, through rayon's global thread pool.
 ///
 /// Split by time, as below. A random split lets the model learn from the future.
 ///
@@ -51,9 +56,9 @@ pub fn evaluate<U, I, M>(
     k: usize,
 ) -> Result<RankingReport>
 where
-    U: Clone + Eq + Hash,
-    I: Clone + Eq + Hash,
-    M: Recommend<I> + ?Sized,
+    U: Clone + Eq + Hash + Sync,
+    I: Clone + Eq + Hash + Sync,
+    M: Recommend<I> + Sync + ?Sized,
 {
     if k == 0 {
         return Err(RecommendError::InvalidParameter {
@@ -62,18 +67,12 @@ where
         });
     }
     let known: HashSet<&I> = train.items().iter().collect();
-    let mut recall = 0.0;
-    let mut ndcg = 0.0;
-    let mut n_users = 0_u32;
-    let mut n_skipped = 0;
-
-    for user in test.users() {
+    let score = |user: &U| {
         let history: Vec<I> = train.history(user).into_iter().flatten().cloned().collect();
         let mut relevant: HashSet<&I> = test.history(user).into_iter().flatten().collect();
         relevant.retain(|item| known.contains(item) && !history.contains(item));
         if history.is_empty() || relevant.is_empty() {
-            n_skipped += 1;
-            continue;
+            return None;
         }
 
         let n_relevant = relevant.len();
@@ -85,34 +84,30 @@ where
             }
         }
         let n_found = n_relevant - relevant.len();
-        recall += as_f64(n_found) / as_f64(n_relevant);
-        ndcg += gain / (0..k.min(n_relevant)).map(discount).sum::<f64>();
-        n_users += 1;
-    }
+        Some((
+            as_f64(n_found) / as_f64(n_relevant),
+            gain / (0..k.min(n_relevant)).map(discount).sum::<f64>(),
+        ))
+    };
+    // Collected in user order before adding up, so the number of cores changes nothing.
+    let scores: Vec<(f64, f64)> = test.users().par_iter().filter_map(score).collect();
 
-    if n_users == 0 {
+    if scores.is_empty() {
         return Err(RecommendError::NothingToEvaluate);
     }
+    let n_users = scores.len();
     Ok(RankingReport {
         k,
-        recall: recall / f64::from(n_users),
-        ndcg: ndcg / f64::from(n_users),
-        n_users: n_users as usize,
-        n_skipped,
+        recall: scores.iter().map(|(recall, _)| recall).sum::<f64>() / as_f64(n_users),
+        ndcg: scores.iter().map(|(_, ndcg)| ndcg).sum::<f64>() / as_f64(n_users),
+        n_users,
+        n_skipped: test.n_users() - n_users,
     })
 }
 
 /// What finding a relevant item at this rank is worth: 1 at the top (rank 0), then less and less.
 fn discount(rank: usize) -> f64 {
     1.0 / (as_f64(rank) + 2.0).log2()
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "ranks and counts of items are far below 2^52, where f64 stops being exact"
-)]
-fn as_f64(count: usize) -> f64 {
-    count as f64
 }
 
 /// How good a model's recommendations were, from [`evaluate`].

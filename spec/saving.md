@@ -1,5 +1,5 @@
 ---
-code: [src/ids.rs, src/popularity.rs, src/item_knn.rs, src/ease.rs, src/fallback.rs]
+code: [src/ids.rs, src/popularity.rs, src/item_knn.rs, src/ease.rs, src/als.rs, src/fallback.rs]
 tests: [tests/serde.rs]
 ---
 # Saving

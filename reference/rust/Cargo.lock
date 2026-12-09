@@ -729,6 +729,7 @@ name = "recommend"
 version = "0.0.1"
 dependencies = [
  "faer",
+ "rayon",
  "thiserror 2.0.21",
 ]
 
@@ -737,6 +738,7 @@ name = "reference"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "rayon",
  "recommend",
 ]
 

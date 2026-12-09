@@ -17,6 +17,7 @@ chose next. The report has recall, NDCG, and how many users were scored and skip
 - NDCG divides by the best possible list of k.
 - Both are averaged over users, so a busy user counts as much as a quiet one.
 - Users with no history or no relevant items are skipped and counted.
+- It uses every core, and the result is the same however many there are.
 - If every user is skipped, it is an error, not a score of 0.
 
 ## Not obvious

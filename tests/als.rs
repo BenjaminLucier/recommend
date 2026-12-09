@@ -1,0 +1,111 @@
+//! What `ALS` learns and recommends.
+
+use recommend::{ALS, Fit, FittedALS, Interactions, Recommend, RecommendError, Recommendation};
+
+/// The same data as `ItemKNN`'s tests.
+fn data() -> Interactions<u32, char> {
+    Interactions::implicit([
+        (1, 'a'),
+        (1, 'b'),
+        (2, 'b'),
+        (2, 'a'),
+        (3, 'a'),
+        (3, 'c'),
+        (4, 'a'),
+        (5, 'b'),
+        (5, 'c'),
+    ])
+}
+
+fn config() -> ALS {
+    let config = ALS::new().with_n_factors(2).with_n_iterations(3);
+    config.with_l2(0.1).with_unobserved_weight(0.5)
+}
+
+fn fitted() -> FittedALS<char> {
+    config().fit(&data()).unwrap()
+}
+
+#[track_caller]
+fn assert_ranked(actual: &[Recommendation<'_, char>], expected: &[(char, f64)]) {
+    let same = actual.len() == expected.len()
+        && actual
+            .iter()
+            .zip(expected)
+            .all(|(a, e)| *a.item == e.0 && (a.score - e.1).abs() < 1e-5);
+    assert!(same, "{actual:?} != {expected:?}");
+}
+
+#[test]
+fn scores_match_numpy() {
+    // From `reference/als.py`, which starts from the same random numbers.
+    let model = fitted();
+    assert_ranked(
+        &model.recommend(&['a'], 10),
+        &[('b', 0.279_390), ('c', 0.012_063)],
+    );
+    assert_ranked(
+        &model.recommend(&['c'], 10),
+        &[('b', 0.250_967), ('a', 0.012_624)],
+    );
+    assert_ranked(&model.recommend(&['a', 'b'], 10), &[('c', 0.236_368)]);
+    assert_ranked(&model.recommend(&['c'], 1), &[('b', 0.250_967)]);
+}
+
+#[test]
+fn repeated_and_unknown_items_in_the_history_change_nothing() {
+    let model = fitted();
+    assert_eq!(
+        model.recommend(&['a', 'z', 'b', 'a'], 10),
+        model.recommend(&['a', 'b'], 10)
+    );
+}
+
+#[test]
+fn a_history_with_nothing_known_gets_nothing() {
+    let model = fitted();
+    assert_ranked(&model.recommend(&[], 10), &[]);
+    assert_ranked(&model.recommend(&['z'], 10), &[]);
+}
+
+#[test]
+fn the_seed_decides_the_model() {
+    let scores = |config: ALS| {
+        config.fit(&data()).unwrap().recommend(&['a'], 1)[0]
+            .score
+            .to_bits()
+    };
+    let config = config().with_n_iterations(1);
+    assert_eq!(scores(config.clone()), scores(config.clone().with_seed(0)));
+    assert_ne!(scores(config.clone()), scores(config.with_seed(1)));
+}
+
+#[test]
+fn bad_settings_and_empty_data_are_refused() {
+    let bad = [
+        (config().with_n_factors(0), "n_factors"),
+        (config().with_n_iterations(0), "n_iterations"),
+        (config().with_l2(0.0), "l2"),
+        (config().with_l2(f64::NAN), "l2"),
+        (config().with_l2(f64::INFINITY), "l2"),
+        // More factors than items, and next to nothing to settle the rest.
+        (config().with_n_factors(8).with_l2(1e-300), "l2"),
+        (config().with_unobserved_weight(0.0), "unobserved_weight"),
+        (config().with_unobserved_weight(1.1), "unobserved_weight"),
+        (
+            config().with_unobserved_weight(f64::NAN),
+            "unobserved_weight",
+        ),
+    ];
+    for (config, setting) in bad {
+        match config.fit(&data()) {
+            Err(RecommendError::InvalidParameter { name, .. }) => assert_eq!(name, setting),
+            other => panic!("{config:?} gave {other:?}"),
+        }
+    }
+    let empty = Interactions::implicit(Vec::<(u32, char)>::new());
+    assert!(matches!(
+        config().fit(&empty),
+        Err(RecommendError::EmptyInput)
+    ));
+}

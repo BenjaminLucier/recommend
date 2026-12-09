@@ -46,6 +46,8 @@
 //!   Use a binary one for [`EASE`], whose weights are large. While this crate is `0.0.x`, load a
 //!   model with the version that saved it.
 
+mod als;
+mod count;
 mod ease;
 mod error;
 mod evaluate;
@@ -58,6 +60,7 @@ mod popularity;
 mod scored;
 mod traits;
 
+pub use als::{ALS, FittedALS};
 pub use ease::{EASE, FittedEASE};
 pub use error::{RecommendError, Result};
 pub use evaluate::{RankingReport, evaluate};
