@@ -1,0 +1,432 @@
+use std::hash::Hash;
+
+use faer::dyn_stack::{MemBuffer, MemStack};
+use faer::linalg::cholesky::llt::factor::{
+    LltRegularization, cholesky_in_place, cholesky_in_place_scratch,
+};
+use faer::linalg::cholesky::llt::solve::solve_in_place;
+use faer::linalg::matmul::matmul;
+use faer::linalg::matmul::triangular::{BlockStructure, matmul as triangular_matmul};
+use faer::{Accum, ColMut, ColRef, Mat, MatRef, Par, Spec};
+use rayon::prelude::*;
+
+use crate::count::as_f64;
+use crate::ids::Ids;
+use crate::scored::positive_ranking;
+use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Result};
+
+/// Learns a short list of numbers, called factors, for every user and item, so that people's
+/// factors match those of the items they choose.
+///
+/// This is matrix factorisation for implicit feedback by alternating least squares, or iALS: Hu,
+/// Koren and Volinsky (2008), with the penalty from Rendle et al., "Revisiting the Performance of
+/// iALS on Item Recommendation Benchmarks" (2021). It makes this as small as it can, where `x` are
+/// a user's factors and `y` an item's:
+///
+/// ```text
+///   sum over what people chose    (1 - x·y)²
+/// + unobserved_weight * sum over every user and item    (x·y)²
+/// + l2 * sum over users    (items chosen + unobserved_weight * all items) * |x|²
+/// + l2 * sum over items    (users who chose it + unobserved_weight * all users) * |y|²
+/// ```
+///
+/// The fitted model keeps only the items' factors. To recommend, it works out the best factors for
+/// the history it is given, and an item's score is their product with the item's.
+///
+/// Only items with a score above 0 are recommended, and an empty history gets nothing. Ties go to
+/// the item that appeared first in the data.
+///
+/// Use it when a catalogue is too big for [`EASE`](crate::EASE): its memory grows with the number
+/// of items, not the square. Recommending scores every item, so that takes longer as they grow:
+/// about 13 ms for 1.2 million items with 64 factors.
+///
+/// Fitting uses every core, through rayon's global thread pool. The same data, settings and
+/// machine give the same model, however many cores there are.
+///
+/// ```
+/// use recommend::{ALS, Fit, Interactions, Recommend};
+///
+/// let plays = Interactions::implicit([
+///     ("ana", "alien"),
+///     ("ana", "dune"),
+///     ("ben", "alien"),
+///     ("ben", "dune"),
+///     ("cleo", "heat"),
+///     ("cleo", "ronin"),
+/// ]);
+/// let model = ALS::new().with_n_factors(2).fit(&plays)?;
+///
+/// assert_eq!(model.recommend(&["alien"], 1)[0].item, &"dune");
+/// # Ok::<(), recommend::RecommendError>(())
+/// ```
+#[derive(Debug, Clone)]
+pub struct ALS {
+    n_factors: usize,
+    n_iterations: usize,
+    penalty: Penalty,
+    seed: u64,
+}
+
+/// What a model pays for, besides missing what people chose.
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+struct Penalty {
+    l2: f64,
+    unobserved_weight: f64,
+}
+
+impl ALS {
+    /// 64 factors, 8 iterations, an `l2` of 0.0003, an `unobserved_weight` of 0.1 and a seed of 0.
+    pub fn new() -> Self {
+        Self {
+            n_factors: 64,
+            n_iterations: 8,
+            penalty: Penalty {
+                l2: 0.0003,
+                unobserved_weight: 0.1,
+            },
+            seed: 0,
+        }
+    }
+
+    /// How many factors each user and item has, at least 1. More can tell finer tastes apart, and
+    /// take longer.
+    #[must_use]
+    pub fn with_n_factors(mut self, n_factors: usize) -> Self {
+        self.n_factors = n_factors;
+        self
+    }
+
+    /// How many times to update every user and then every item, at least 1.
+    #[must_use]
+    pub fn with_n_iterations(mut self, n_iterations: usize) -> Self {
+        self.n_iterations = n_iterations;
+        self
+    }
+
+    /// How strongly factors are pulled towards 0, above 0. Tune it together with
+    /// [`with_unobserved_weight`](ALS::with_unobserved_weight).
+    #[must_use]
+    pub fn with_l2(mut self, l2: f64) -> Self {
+        self.penalty.l2 = l2;
+        self
+    }
+
+    /// How much an item someone didn't choose counts as a no, above 0 and at most 1. An item they
+    /// chose counts as 1.
+    ///
+    /// The bigger the catalogue, the less it says that someone didn't choose an item. The defaults
+    /// suit big ones. For up to tens of thousands of items, try 0.3 with an `l2` of 0.003.
+    #[must_use]
+    pub fn with_unobserved_weight(mut self, unobserved_weight: f64) -> Self {
+        self.penalty.unobserved_weight = unobserved_weight;
+        self
+    }
+
+    /// Where the random starting factors come from.
+    #[must_use]
+    pub fn with_seed(mut self, seed: u64) -> Self {
+        self.seed = seed;
+        self
+    }
+
+    fn check(&self) -> Result<()> {
+        let Penalty {
+            l2,
+            unobserved_weight,
+        } = self.penalty;
+        let (name, reason) = if self.n_factors == 0 {
+            ("n_factors", "must be at least 1")
+        } else if self.n_iterations == 0 {
+            ("n_iterations", "must be at least 1")
+        } else if !(l2.is_finite() && l2 > 0.0) {
+            ("l2", "must be finite and above 0")
+        } else if !(unobserved_weight > 0.0 && unobserved_weight <= 1.0) {
+            ("unobserved_weight", "must be above 0 and at most 1")
+        } else {
+            return Ok(());
+        };
+        Err(RecommendError::InvalidParameter { name, reason })
+    }
+}
+
+impl Default for ALS {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<U, I: Clone> Fit<Interactions<U, I>> for ALS {
+    type Fitted = FittedALS<I>;
+
+    /// # Errors
+    ///
+    /// Besides the usual ones, `InvalidParameter` if `l2` is so small or large that the numbers
+    /// break down.
+    fn fit(&self, data: &Interactions<U, I>) -> Result<FittedALS<I>> {
+        self.check()?;
+        if data.n_interactions() == 0 {
+            return Err(RecommendError::EmptyInput);
+        }
+        let items_of: Vec<&[usize]> = data.item_numbers_by_user().collect();
+        let users_of = data.users_by_item();
+
+        let start = random(data.n_items() * self.n_factors, self.n_factors, self.seed);
+        let mut items = Factors::new(start, self.n_factors, self.penalty);
+        for _ in 0..self.n_iterations {
+            let updated = items
+                .solve_all(&items_of)
+                .and_then(|users| users.solve_all(&users_of));
+            items = updated.ok_or(RecommendError::InvalidParameter {
+                name: "l2",
+                reason: "is too small or too large for this data",
+            })?;
+        }
+        Ok(FittedALS {
+            items: data.item_ids().clone(),
+            factors: items,
+        })
+    }
+}
+
+/// Small random numbers, the same for the same seed on every machine: `SplitMix64`, spread evenly
+/// around 0, and smaller the more factors there are.
+fn random(len: usize, n_factors: usize, seed: u64) -> Vec<f32> {
+    let size = 0.1 / as_f64(n_factors).sqrt();
+    let mut state = seed;
+    let next = || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut bits = state;
+        bits = (bits ^ (bits >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        bits = (bits ^ (bits >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        bits ^= bits >> 31;
+        // The top 32 bits, as -1 to 1.
+        let unit = f64::from((bits >> 32) as u32) / f64::from(u32::MAX) * 2.0 - 1.0;
+        narrow(unit * size)
+    };
+    std::iter::repeat_with(next).take(len).collect()
+}
+
+/// The factors of every item, or of every user, ready to work out the other side's.
+#[derive(Debug, Clone)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "SavedFactors")
+)]
+struct Factors {
+    /// How many factors are in a row.
+    width: usize,
+    /// One row after another.
+    rows: Vec<f32>,
+    penalty: Penalty,
+    /// `unobserved_weight * rowsᵀ rows`, the part of the equations that is the same for everyone.
+    /// Only the lower triangle is filled in.
+    #[cfg_attr(feature = "serde", serde(skip_serializing))]
+    shared: Mat<f64>,
+}
+
+/// Saved [`Factors`], before they are checked. `shared` follows from the rest.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct SavedFactors {
+    width: usize,
+    rows: Vec<f32>,
+    penalty: Penalty,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<SavedFactors> for Factors {
+    type Error = &'static str;
+
+    fn try_from(saved: SavedFactors) -> Result<Self, &'static str> {
+        if saved.width == 0
+            || saved.rows.is_empty()
+            || !saved.rows.len().is_multiple_of(saved.width)
+        {
+            return Err("the factors don't come in whole rows");
+        }
+        Ok(Self::new(saved.rows, saved.width, saved.penalty))
+    }
+}
+
+impl Factors {
+    fn new(rows: Vec<f32>, width: usize, penalty: Penalty) -> Self {
+        // In blocks of a fixed size, added up in order, so the number of cores changes nothing.
+        let blocks: Vec<Mat<f64>> = rows
+            .par_chunks(4096 * width)
+            .map(|block| {
+                let block: Vec<f64> = block.iter().copied().map(f64::from).collect();
+                let mut gram = Mat::zeros(width, width);
+                add_gram(&mut gram, &block, penalty.unobserved_weight);
+                gram
+            })
+            .collect();
+        let mut shared = Mat::zeros(width, width);
+        for block in &blocks {
+            shared += block;
+        }
+        Self {
+            width,
+            rows,
+            penalty,
+            shared,
+        }
+    }
+
+    /// The other side's factors. `chosen` has, for each of them, the rows it goes with.
+    fn solve_all(&self, chosen: &[impl AsRef<[usize]> + Sync]) -> Option<Self> {
+        let mut rows = vec![0.0; chosen.len() * self.width];
+        rows.par_chunks_mut(self.width)
+            .zip(chosen)
+            .try_for_each(|(row, chosen)| {
+                row.copy_from_slice(&self.solve(chosen.as_ref())?);
+                Some(())
+            })?;
+        Some(Self::new(rows, self.width, self.penalty))
+    }
+
+    /// The best factors for someone who chose these rows, or `None` if rounding errors or overflow
+    /// get in the way. With `Y` the chosen rows, they are the `x` in
+    ///
+    /// ```text
+    /// (YᵀY + shared + l2 * (chosen + unobserved_weight * all) * I) x = sum of the rows of Y
+    /// ```
+    fn solve(&self, chosen: &[usize]) -> Option<Vec<f32>> {
+        let n = self.width;
+        let mut rows = Vec::with_capacity(chosen.len() * n);
+        let mut solution = vec![0.0; n];
+        for &row in chosen {
+            let row = self.rows[row * n..][..n].iter().copied().map(f64::from);
+            for (sum, value) in solution.iter_mut().zip(row) {
+                *sum += value;
+                rows.push(value);
+            }
+        }
+        let mut matrix = self.shared.clone();
+        add_gram(&mut matrix, &rows, 1.0);
+        let n_all = as_f64(self.n_rows());
+        let l2 = self.penalty.l2 * (as_f64(chosen.len()) + self.penalty.unobserved_weight * n_all);
+        for i in 0..n {
+            matrix[(i, i)] += l2;
+        }
+
+        let scratch = cholesky_in_place_scratch::<f64>(n, Par::Seq, Spec::default());
+        let mut memory = MemBuffer::new(scratch);
+        let memory = MemStack::new(&mut memory);
+        cholesky_in_place(
+            matrix.as_mut(),
+            LltRegularization::default(),
+            Par::Seq,
+            memory,
+            Spec::default(),
+        )
+        .ok()?;
+        let right = ColMut::from_slice_mut(&mut solution).as_mat_mut();
+        solve_in_place(matrix.as_ref(), right, Par::Seq, memory);
+        let solution: Vec<f32> = solution.into_iter().map(narrow).collect();
+        solution.iter().all(|x| x.is_finite()).then_some(solution)
+    }
+
+    fn n_rows(&self) -> usize {
+        self.rows.len() / self.width
+    }
+
+    /// Every row's product with `other`.
+    fn products(&self, other: &[f32]) -> Vec<f32> {
+        let n_rows = self.n_rows();
+        let mut products = vec![0.0; n_rows];
+        matmul(
+            ColMut::from_slice_mut(&mut products).as_mat_mut(),
+            Accum::Replace,
+            MatRef::from_row_major_slice(&self.rows, n_rows, self.width),
+            ColRef::from_slice(other).as_mat(),
+            1.0,
+            Par::Seq,
+        );
+        products
+    }
+}
+
+/// Adds `weight * rowsᵀ rows` to the lower triangle of `gram`.
+fn add_gram(gram: &mut Mat<f64>, rows: &[f64], weight: f64) {
+    let n_factors = gram.nrows();
+    let rows = MatRef::from_row_major_slice(rows, rows.len() / n_factors, n_factors);
+    triangular_matmul(
+        gram.as_mut(),
+        BlockStructure::TriangularLower,
+        Accum::Add,
+        rows.transpose(),
+        BlockStructure::Rectangular,
+        rows,
+        BlockStructure::Rectangular,
+        weight,
+        Par::Seq,
+    );
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "f32 halves the model's size, and its 7 digits are plenty for ranking"
+)]
+fn narrow(value: f64) -> f32 {
+    value as f32
+}
+
+/// A fitted [`ALS`].
+#[derive(Debug, Clone)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        try_from = "SavedALS<I>",
+        bound(deserialize = "I: serde::Deserialize<'de> + Clone + Eq + Hash")
+    )
+)]
+pub struct FittedALS<I> {
+    items: Ids<I>,
+    factors: Factors,
+}
+
+/// A saved [`FittedALS`], before it is checked.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(bound = "I: serde::Deserialize<'de> + Clone + Eq + Hash")]
+struct SavedALS<I> {
+    items: Ids<I>,
+    factors: Factors,
+}
+
+#[cfg(feature = "serde")]
+impl<I> TryFrom<SavedALS<I>> for FittedALS<I> {
+    type Error = &'static str;
+
+    fn try_from(saved: SavedALS<I>) -> Result<Self, &'static str> {
+        if saved.factors.n_rows() != saved.items.as_slice().len() {
+            return Err("the factors don't match the items");
+        }
+        Ok(Self {
+            items: saved.items,
+            factors: saved.factors,
+        })
+    }
+}
+
+impl<I: Clone + Eq + Hash> Recommend<I> for FittedALS<I> {
+    fn rank<'a>(&'a self, history: &[I]) -> Ranking<'a, I> {
+        let known = self.items.find_all(history);
+        if known.is_empty() {
+            return Box::new(std::iter::empty());
+        }
+        // Fitting solved the same equations for everyone in the data, so this failing is next to
+        // impossible. If it does, there is nothing to suggest.
+        let Some(user) = self.factors.solve(&known) else {
+            return Box::new(std::iter::empty());
+        };
+        let mut scores = self.factors.products(&user);
+        for item in known {
+            scores[item] = 0.0;
+        }
+        positive_ranking(scores, self.items.as_slice())
+    }
+}

@@ -24,9 +24,11 @@ exclude = [
 ]
 
 [dependencies]
-# The matrix inverse in EASE, pure Rust and internal: no faer type is public. Default features are
-# off to leave out sparse solvers, random matrices and .npy files.
+# Linear algebra for EASE and ALS, pure Rust and internal: no faer type is public. Default features
+# are off to leave out sparse solvers, random matrices and .npy files.
 faer = { version = "0.24.4", default-features = false, features = ["std", "linalg", "rayon"] }
+# Fitting and evaluating on every core. faer uses it too.
+rayon = "1.12.0"
 # Saving and loading fitted models.
 serde = { version = "1.0.228", features = ["derive"], optional = true }
 thiserror = "2.0.21"

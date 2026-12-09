@@ -1,4 +1,4 @@
-"""Checks ItemKNN, EASE and evaluate against implicit, NumPy and SciPy on real data, and times them.
+"""Checks the models and evaluate against implicit, NumPy and SciPy on real data, and times them.
 
 Usage: uv run bench.py [ml-1m] [ml-20m] [gowalla]
 """
@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 from scipy.sparse import csr_matrix
 
+import als
 from prepare import SOURCES, prepare
 
 HERE = Path(__file__).parent
@@ -20,6 +21,10 @@ N_NEIGHBORS = 20
 L2 = 500
 # gowalla has far too many items for it.
 EASE_DATASETS = ("ml-1m", "ml-20m")
+# ALS's defaults.
+N_FACTORS, N_ITERATIONS, ALS_L2, UNOBSERVED_WEIGHT = 64, 8, 0.0003, 0.1
+# The NumPy version is too slow for the others.
+ALS_CHECKED = ("ml-1m",)
 RECORD = np.dtype([("key", "<u4"), ("item", "<u4"), ("score", "<f8")])
 
 
@@ -81,8 +86,24 @@ def expected_scores(histories: csr_matrix, similar: csr_matrix, users: np.ndarra
     return table
 
 
+def best_scores(scores: np.ndarray, own: csr_matrix) -> np.ndarray:
+    """Each row's K best scores without its own items. Scores of 0 and below don't count."""
+    scores[own.nonzero()] = 0
+    best = -np.sort(-np.partition(scores, -K, axis=1)[:, -K:], axis=1)
+    return np.maximum(best, 0)
+
+
+def expected_als_scores(histories: csr_matrix, users: np.ndarray) -> np.ndarray:
+    """Each user's K best ALS scores, fitted in NumPy."""
+    items = als.fit(histories, N_FACTORS, N_ITERATIONS, ALS_L2, UNOBSERVED_WEIGHT)
+    factors = als.solve(histories, items, ALS_L2, UNOBSERVED_WEIGHT)
+    table = np.zeros((histories.shape[0], K))
+    table[users] = best_scores(factors[users] @ items.T, histories[users])
+    return table
+
+
 def expected_ease_scores(histories: csr_matrix, users: np.ndarray) -> np.ndarray:
-    """Each user's K best EASE scores, with NumPy's inverse. Scores of 0 and below don't count."""
+    """Each user's K best EASE scores, with NumPy's inverse."""
     gram = (histories.T @ histories).toarray()
     gram[np.diag_indices_from(gram)] += L2
     weights = np.linalg.inv(gram)
@@ -91,10 +112,7 @@ def expected_ease_scores(histories: csr_matrix, users: np.ndarray) -> np.ndarray
     table = np.zeros((histories.shape[0], K))
     for chunk in np.array_split(users, len(users) // 2000 + 1):
         own = histories[chunk]
-        scores = own @ weights
-        scores[own.nonzero()] = 0
-        best = -np.sort(-np.partition(scores, -K, axis=1)[:, -K:], axis=1)
-        table[chunk] = np.maximum(best, 0)
+        table[chunk] = best_scores(own @ weights, own)
     return table
 
 
@@ -171,6 +189,19 @@ def bench(name: str) -> None:
         differ |= gaps[0] > 1e-5 or gaps[1] > 1e-9
         results.append(("`EASE`", ease["report"], ease))
         print("EASE's largest differences: score {:.1e}, metric {:.1e}".format(*gaps))
+
+    settings = f"{N_FACTORS},{N_ITERATIONS},{ALS_L2},{UNOBSERVED_WEIGHT}"
+    ours = run(binary, folder, str(K), "als", settings)
+    results.append(("`ALS`", ours["report"], ours))
+    if name in ALS_CHECKED:
+        # The crate numbers items as they first appear, which decides where their factors start.
+        _, first = np.unique(train[:, 1], return_index=True)
+        appeared = train[np.sort(first), 1]
+        expected = expected_als_scores(histories[:, appeared], theirs["users"])
+        gaps = check_model(folder / "als.bin", ours["report"], expected, relevant)
+        # It rounds to f32 after every step.
+        differ |= gaps[0] > 1e-4 or gaps[1] > 1e-9
+        print("ALS's largest differences: score {:.1e}, metric {:.1e}".format(*gaps))
 
     print("\n| model | recall@10 | NDCG@10 | fit | recommend, per user | peak memory |")
     print("| --- | --- | --- | --- | --- | --- |")

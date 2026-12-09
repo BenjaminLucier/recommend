@@ -2,6 +2,7 @@ use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
+use crate::count::as_f64;
 use crate::ids::Ids;
 use crate::scored::{Scored, keep_best, named, ranking};
 use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Recommendation, Result};
@@ -188,12 +189,4 @@ impl<I: Clone + Eq + Hash> Recommend<I> for FittedItemKNN<I> {
             .map(|(item, score)| Scored { item, score });
         ranking(candidates.collect(), self.items.as_slice())
     }
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "a count of users is far below 2^52, where f64 stops being exact"
-)]
-fn as_f64(count: usize) -> f64 {
-    count as f64
 }

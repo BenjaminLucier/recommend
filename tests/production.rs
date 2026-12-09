@@ -1,6 +1,6 @@
 //! Leaving items out and falling back to another model, with every model.
 
-use recommend::{EASE, Fit, Interactions, ItemKNN, Popularity, Recommend};
+use recommend::{ALS, EASE, Fit, Interactions, ItemKNN, Popularity, Recommend};
 
 /// a, b and c go together, a and b the most. d and e are a world of their own, and e is the more
 /// popular.
@@ -10,7 +10,7 @@ fn data() -> Interactions<u32, char> {
     Interactions::implicit(rows.flat_map(|(user, items)| items.chars().map(move |i| (user, i))))
 }
 
-fn models() -> [(&'static str, Box<dyn Recommend<char>>); 3] {
+fn models() -> [(&'static str, Box<dyn Recommend<char>>); 4] {
     let data = data();
     [
         (
@@ -18,6 +18,10 @@ fn models() -> [(&'static str, Box<dyn Recommend<char>>); 3] {
             Box::new(Popularity::new().fit(&data).unwrap()),
         ),
         ("ItemKNN", Box::new(ItemKNN::new().fit(&data).unwrap())),
+        (
+            "ALS",
+            Box::new(ALS::new().with_n_factors(2).fit(&data).unwrap()),
+        ),
         (
             "EASE",
             Box::new(EASE::new().with_l2(1.0).fit(&data).unwrap()),

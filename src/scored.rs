@@ -51,6 +51,14 @@ pub(crate) fn ranking<I>(scored: Vec<Scored>, items: &[I]) -> Ranking<'_, I> {
     Box::new(iter::from_fn(move || Some(named(heap.pop()?, items))))
 }
 
+/// Every item with a score above 0, best first. `scores` has one for each of `items`.
+pub(crate) fn positive_ranking<I>(scores: Vec<impl Into<f64>>, items: &[I]) -> Ranking<'_, I> {
+    let numbered = scores.into_iter().map(Into::into).enumerate();
+    let positive = numbered.filter(|&(_, score)| score > 0.0);
+    let positive = positive.map(|(item, score)| Scored { item, score });
+    ranking(positive.collect(), items)
+}
+
 /// The item's number back to the caller's id.
 pub(crate) fn named<I>(Scored { item, score }: Scored, items: &[I]) -> Recommendation<'_, I> {
     Recommendation {

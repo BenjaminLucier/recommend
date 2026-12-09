@@ -1,6 +1,6 @@
 ---
-code: [src/traits.rs, src/popularity.rs, src/item_knn.rs, src/ease.rs, src/fallback.rs, src/scored.rs]
-tests: [tests/popularity.rs, tests/item_knn.rs, tests/ease.rs, tests/production.rs]
+code: [src/traits.rs, src/popularity.rs, src/item_knn.rs, src/ease.rs, src/als.rs, src/fallback.rs, src/scored.rs]
+tests: [tests/popularity.rs, tests/item_knn.rs, tests/ease.rs, tests/als.rs, tests/production.rs]
 ---
 # Recommending
 
@@ -20,6 +20,10 @@ the items in the history.
 `EASE` learns a weight from every item to every other, all together. An item's score is the sum of
 the weights from the items in the history. It is for catalogues of up to tens of thousands of items.
 
+`ALS` learns a short list of factors for every user and item, and keeps the items'. To recommend, it
+works out factors for the history and scores every item against them. It is for catalogues too big
+for `EASE`.
+
 A model can also give its whole ranking as an iterator, best first, for callers to filter or page
 through. A fallback model carries on when the first has no more.
 
@@ -35,11 +39,15 @@ through. A fallback model carries on when the first has no more.
 - A model for implicit feedback can't be fitted on ratings: it doesn't compile.
 - `ItemKNN` keeps each item's 20 nearest neighbours unless told otherwise. An item is never its own
   neighbour.
-- `ItemKNN` and `EASE` have nothing for an empty history.
-- `EASE` only recommends items with a score above 0.
+- `ItemKNN`, `EASE` and `ALS` have nothing for an empty history.
+- `EASE` and `ALS` only recommend items with a score above 0.
 - `EASE` refuses more than 20,000 items unless told otherwise.
+- `ALS` gives the same model for the same data, settings and seed, however many cores there are.
 
 ## Not obvious
+`ALS`'s defaults suit big catalogues. On small ones they do worse than tuned settings, but `EASE` is
+the better choice there anyway.
+
 There is no filter setting. The ranking is lazy, so filtering it costs little more than asking for a
 list, and callers already know how iterators work.
 

@@ -2,7 +2,8 @@
 #![cfg(feature = "serde")]
 
 use recommend::{
-    EASE, Fit, FittedEASE, FittedItemKNN, Interactions, ItemKNN, Popularity, Recommend,
+    ALS, EASE, Fit, FittedALS, FittedEASE, FittedItemKNN, Interactions, ItemKNN, Popularity,
+    Recommend,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -38,6 +39,7 @@ fn every_model_recommends_the_same_after_loading() {
     let knn = ItemKNN::new().fit(&data).unwrap();
     assert_comes_back(&popularity);
     assert_comes_back(&knn);
+    assert_comes_back(&ALS::new().with_n_factors(2).fit(&data).unwrap());
     assert_comes_back(&EASE::new().with_l2(1.0).fit(&data).unwrap());
     assert_comes_back(&knn.with_fallback(popularity));
 }
@@ -61,4 +63,13 @@ fn a_model_that_does_not_fit_together_is_refused() {
     assert_refused::<FittedItemKNN<char>>(json!({"items": ["a"], "neighbors": []}), reason);
     let unknown = json!({"items": ["a"], "neighbors": [[{"item": 1, "score": 1.0}]]});
     assert_refused::<FittedItemKNN<char>>(unknown, reason);
+    let als = |width, rows: Value| {
+        let penalty = json!({"l2": 1.0, "unobserved_weight": 1.0});
+        json!({"items": ["a"], "factors": {"width": width, "rows": rows, "penalty": penalty}})
+    };
+    let reason = "the factors don't come in whole rows";
+    assert_refused::<FittedALS<char>>(als(0, json!([1.0])), reason);
+    assert_refused::<FittedALS<char>>(als(2, json!([1.0])), reason);
+    let reason = "the factors don't match the items";
+    assert_refused::<FittedALS<char>>(als(1, json!([1.0, 1.0])), reason);
 }

@@ -1,5 +1,5 @@
 use std::borrow::Borrow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 /// Numbers the caller's ids 0, 1, 2, ... in the order they first appear.
@@ -35,6 +35,13 @@ impl<T: Clone + Eq + Hash> Ids<T> {
         Q: Eq + Hash + ?Sized,
     {
         self.numbers.get(id).copied()
+    }
+
+    /// The numbers of the ids that have one, in order, with repeats left out.
+    pub(crate) fn find_all(&self, ids: &[T]) -> Vec<usize> {
+        let mut seen = HashSet::new();
+        let numbers = ids.iter().filter_map(|id| self.find(id));
+        numbers.filter(|&number| seen.insert(number)).collect()
     }
 }
 
