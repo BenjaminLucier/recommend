@@ -40,10 +40,58 @@ where
 {
     /// Interactions from `(user, item)` pairs, such as clicks, plays or purchases.
     ///
-    /// A repeated pair counts once, where it first appears.
+    /// A repeated pair is one interaction, where it first appears, with a weight of how many times
+    /// it appears.
     pub fn implicit(pairs: impl IntoIterator<Item = (U, I)>) -> Self {
-        let rows = pairs.into_iter().map(|(user, item)| (user, item, ()));
-        Self::group(rows).0
+        let rows = pairs.into_iter().map(|(user, item)| (user, item, 1.0));
+        Self::group(rows, |weight, more| *weight += more).0
+    }
+
+    /// Interactions from `(user, item, weight)` triples, where the weight says how much: a number
+    /// of plays or purchases, or minutes listened.
+    ///
+    /// A repeated pair is one interaction, where it first appears, with the weights added up.
+    ///
+    /// ```
+    /// use recommend::Interactions;
+    ///
+    /// let plays = Interactions::weighted([("ana", "dune", 3.0), ("ana", "heat", 1.0)])?;
+    ///
+    /// assert!(plays.weights("ana").unwrap().eq([(&"dune", 3.0), (&"heat", 1.0)]));
+    /// # Ok::<(), recommend::RecommendError>(())
+    /// ```
+    ///
+    /// Only [`ALS`](crate::ALS) uses weights. The other models only see whether there was an
+    /// interaction.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidWeight` at the first weight that is NaN, infinite, or not above 0.
+    pub fn weighted(rows: impl IntoIterator<Item = (U, I, f64)>) -> Result<Self> {
+        let mut invalid = None;
+        let rows = rows
+            .into_iter()
+            .enumerate()
+            .map(|(row, (user, item, value))| {
+                if !(value.is_finite() && value > 0.0) && invalid.is_none() {
+                    invalid = Some(RecommendError::InvalidWeight { row, value });
+                }
+                (user, item, value)
+            });
+        let interactions = Self::group(rows, |weight, more| *weight += more).0;
+        invalid.map_or(Ok(interactions), Err)
+    }
+
+    /// The items a user interacted with and their weights, oldest first, or `None` for an unknown
+    /// user.
+    pub fn weights<Q>(&self, user: &Q) -> Option<impl Iterator<Item = (&I, f64)>>
+    where
+        U: Borrow<Q>,
+        Q: Eq + Hash + ?Sized,
+    {
+        let range = self.range(self.users.find(user)?);
+        let weights = self.values[range.clone()].iter().copied();
+        Some(self.items_at(range).zip(weights))
     }
 
     /// The items a user interacted with, oldest first, or `None` for an unknown user.
@@ -91,7 +139,7 @@ where
             }
             rating
         });
-        let (interactions, repeat) = Self::group(rows);
+        let (interactions, repeat) = Self::group(rows, |_, _| {});
         if let Some(error) = non_finite {
             return Err(error);
         }
@@ -188,6 +236,22 @@ impl<U, I, F: Feedback> Interactions<U, I, F> {
             }
         }
         users
+    }
+
+    /// Each user's values, in user order and in the same order as their items.
+    pub(crate) fn values_by_user(&self) -> impl Iterator<Item = &[F::Value]> {
+        (0..self.n_users()).map(|user| &self.values[self.range(user)])
+    }
+
+    /// Each item's values, in item order and in the same order as [`Self::users_by_item`].
+    pub(crate) fn values_by_item(&self) -> Vec<Vec<F::Value>> {
+        let mut values = vec![Vec::new(); self.n_items()];
+        for (items, own) in self.item_numbers_by_user().zip(self.values_by_user()) {
+            for (&item, &value) in items.iter().zip(own) {
+                values[item].push(value);
+            }
+        }
+        values
     }
 
     /// Every interaction's item, as a number: a position in `items()`.
@@ -300,9 +364,12 @@ where
     I: Clone + Eq + Hash,
     F: Feedback,
 {
-    /// Numbers the ids and gathers each user's rows, keeping their order and the first of any
-    /// repeats. Also returns the earliest repeat.
-    fn group(rows: impl IntoIterator<Item = (U, I, F::Value)>) -> (Self, Option<Repeat>) {
+    /// Numbers the ids and gathers each user's rows, keeping their order. A repeat is kept where it
+    /// first appears, and `combine` adds the repeat's value to it. Also returns the earliest repeat.
+    fn group(
+        rows: impl IntoIterator<Item = (U, I, F::Value)>,
+        combine: impl Fn(&mut F::Value, F::Value),
+    ) -> (Self, Option<Repeat>) {
         let mut users = Ids::new();
         let mut items = Ids::new();
         let rows: Vec<(usize, usize, F::Value)> = rows
@@ -318,20 +385,22 @@ where
         let mut item_numbers = Vec::with_capacity(rows.len());
         let mut values = Vec::with_capacity(rows.len());
         let mut earliest_repeat: Option<Repeat> = None;
-        // For each item, the last row kept for it. It is a repeat if that row is the same user's.
-        let mut last_kept: Vec<Option<usize>> = vec![None; items.as_slice().len()];
+        // For each item, the last row kept for it and where its value is. It is a repeat if that
+        // row is the same user's.
+        let mut last_kept: Vec<Option<(usize, usize)>> = vec![None; items.as_slice().len()];
 
         for user_rows in by_user.chunk_by(|&a, &b| rows[a].0 == rows[b].0) {
             for &row in user_rows {
                 let (user, item, value) = rows[row];
                 match last_kept[item] {
-                    Some(first_row) if rows[first_row].0 == user => {
+                    Some((first_row, position)) if rows[first_row].0 == user => {
+                        combine(&mut values[position], value);
                         if earliest_repeat.as_ref().is_none_or(|r| row < r.row) {
                             earliest_repeat = Some(Repeat { row, first_row });
                         }
                     }
                     _ => {
-                        last_kept[item] = Some(row);
+                        last_kept[item] = Some((row, values.len()));
                         item_numbers.push(item);
                         values.push(value);
                     }

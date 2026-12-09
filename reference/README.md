@@ -17,7 +17,8 @@ It fails if any of these differ by more than 1e-9, 1e-5 for `EASE`'s scores, or
 - each user's `ItemKNN` scores, from multiplying the history and similarity matrices in SciPy
 - each user's `EASE` scores, with NumPy's matrix inverse
 - each user's `NextItem` scores, from building every example in NumPy, on ml-1m
-- each user's `ALS` scores, fitted from start to finish in NumPy, on ml-1m only
+- each user's `ALS` scores, fitted from start to finish in NumPy, on ml-1m only, and on weighted
+  data in the tests
 - each user's scores for new items, fitted from start to finish in NumPy, on ml-1m only, to 1e-4
 - `BiasedMF`'s predictions, fitted from start to finish in NumPy, on ml-1m only, to 1e-6
 - RMSE and MAE, from a separate NumPy version given the same predictions
@@ -44,9 +45,14 @@ whole process, data included.
 | gowalla | `Popularity` | 0.0091 | 0.0076 | | | |
 | | `ItemKNN` | 0.0134 | 0.0111 | 5.12 s | 52 µs | 817 MB |
 | | implicit's kNN | 0.0133 | 0.0113 | 9.30 s | 28 µs | 1,169 MB |
-| | `ALS` | 0.0297 | 0.0293 | 9.55 s | 12,675 µs | 1,899 MB |
+| | `ALS` | 0.0314 | 0.0306 | 9.68 s | 12,833 µs | 1,936 MB |
 
 `EASE` isn't run on gowalla, which has far too many items for it.
+
+Gowalla's visits repeat, so `ALS` counts a place visited more often for more: the square root of the
+number of visits, by default. Ignoring them, with a `weight_power` of 0, gives 0.0297 and 0.0293.
+Powers of 0.25, 0.75 and 1 give NDCGs of 0.0301, 0.0309 and 0.0305. The other models only see
+whether someone went.
 
 `ALS`'s defaults suit big catalogues. With an `l2` of 0.003 and an `unobserved_weight` of 0.3, its
 NDCG is 0.101 on ml-1m and, for a tenth of the users, 0.108 on ml-20m.

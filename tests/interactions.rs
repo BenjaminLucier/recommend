@@ -17,11 +17,33 @@ fn each_users_items_keep_their_order_when_users_are_mixed() {
 }
 
 #[test]
-fn a_repeated_pair_counts_once_where_it_first_appears() {
+fn a_repeated_pair_counts_once_where_it_first_appears_and_weighs_more() {
     let plays = Interactions::implicit([(1, 'a'), (2, 'a'), (1, 'b'), (1, 'a'), (2, 'a')]);
     assert_eq!(plays.n_interactions(), 3);
     assert!(plays.history(&1).unwrap().eq(&['a', 'b']));
     assert!(plays.history(&2).unwrap().eq(&['a']));
+    assert!(plays.weights(&1).unwrap().eq([(&'a', 2.0), (&'b', 1.0)]));
+    assert!(plays.weights(&2).unwrap().eq([(&'a', 2.0)]));
+}
+
+#[test]
+fn weights_add_up_for_repeats() {
+    let plays = Interactions::weighted([(1, 'a', 2.5), (1, 'b', 1.0), (1, 'a', 0.5)]).unwrap();
+    assert!(plays.weights(&1).unwrap().eq([(&'a', 3.0), (&'b', 1.0)]));
+    assert_eq!(plays.n_interactions(), 2);
+}
+
+#[test]
+fn weights_that_are_not_finite_or_above_zero_are_refused_at_the_first() {
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let rows = [(1, 'a', 1.0), (1, 'b', bad), (2, 'a', -2.0)];
+        match Interactions::weighted(rows) {
+            Err(RecommendError::InvalidWeight { row: 1, value }) => {
+                assert_eq!(value.to_bits(), bad.to_bits());
+            }
+            other => panic!("{bad} gave {other:?}"),
+        }
+    }
 }
 
 #[test]

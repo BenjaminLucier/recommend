@@ -42,6 +42,15 @@ pub enum RecommendError {
         value: f64,
     },
 
+    /// A weight that is NaN, infinite, or not above 0.
+    #[error("invalid weight {value} at row {row}: must be finite and above 0")]
+    InvalidWeight {
+        /// Where the weight is.
+        row: usize,
+        /// The weight.
+        value: f64,
+    },
+
     /// A user rated the same item twice, so there is no one rating to learn from.
     #[error("row {row} rates the same item for the same user as row {first_row}")]
     DuplicateRating {
