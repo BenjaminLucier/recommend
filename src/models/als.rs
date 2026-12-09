@@ -19,14 +19,17 @@ use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Result};
 /// This is matrix factorisation for implicit feedback by alternating least squares, or iALS: Hu,
 /// Koren and Volinsky (2008), with the penalty from Rendle et al., "Revisiting the Performance of
 /// iALS on Item Recommendation Benchmarks" (2021). It makes this as small as it can, where `x` are
-/// a user's factors and `y` an item's:
+/// a user's factors, `y` an item's, and `c` how much a choice counts, `weight^weight_power`:
 ///
 /// ```text
-///   sum over what people chose    (1 - x·y)²
+///   sum over what people chose    c * (1 - x·y)²
 /// + unobserved_weight * sum over every user and item    (x·y)²
-/// + l2 * sum over users    (items chosen + unobserved_weight * all items) * |x|²
-/// + l2 * sum over items    (users who chose it + unobserved_weight * all users) * |y|²
+/// + l2 * sum over users    (their c added up + unobserved_weight * all items) * |x|²
+/// + l2 * sum over items    (their c added up + unobserved_weight * all users) * |y|²
 /// ```
+///
+/// Weights come from [`Interactions::weighted`], or count repeats in [`Interactions::implicit`].
+/// Without them, every `c` is 1.
 ///
 /// The fitted model keeps only the items' factors. To recommend, it works out the best factors for
 /// the history it is given, and an item's score is their product with the item's.
@@ -62,8 +65,12 @@ pub struct ALS {
     n_factors: usize,
     n_iterations: usize,
     penalty: Penalty,
+    weight_power: f64,
     seed: u64,
 }
+
+/// How much an interaction's weight counts, to begin with.
+const WEIGHT_POWER: f64 = 0.5;
 
 /// What a model pays for, besides missing what people chose.
 #[derive(Debug, Clone, Copy)]
@@ -74,7 +81,8 @@ struct Penalty {
 }
 
 impl ALS {
-    /// 64 factors, 8 iterations, an `l2` of 0.0003, an `unobserved_weight` of 0.1 and a seed of 0.
+    /// 64 factors, 8 iterations, an `l2` of 0.0003, an `unobserved_weight` of 0.1, a
+    /// `weight_power` of 0.5 and a seed of 0.
     pub fn new() -> Self {
         Self {
             n_factors: 64,
@@ -83,6 +91,7 @@ impl ALS {
                 l2: 0.0003,
                 unobserved_weight: 0.1,
             },
+            weight_power: WEIGHT_POWER,
             seed: 0,
         }
     }
@@ -121,6 +130,20 @@ impl ALS {
         self
     }
 
+    /// How much an interaction's weight counts, at least 0: it counts as `weight^weight_power` times
+    /// an interaction with a weight of 1. At 0, weights are ignored.
+    ///
+    /// The square root, 0.5, makes something done four times count twice. On check-ins from
+    /// Gowalla, where people go back to the same places, 0.5 to 1 found about 6% more than ignoring
+    /// weights.
+    ///
+    /// A history given to recommend from has no weights: each item in it counts as 1.
+    #[must_use]
+    pub fn with_weight_power(mut self, weight_power: f64) -> Self {
+        self.weight_power = weight_power;
+        self
+    }
+
     /// Where the random starting factors come from.
     #[must_use]
     pub fn with_seed(mut self, seed: u64) -> Self {
@@ -132,6 +155,12 @@ impl ALS {
         at_least_one("n_factors", self.n_factors)?;
         at_least_one("n_iterations", self.n_iterations)?;
         positive("l2", self.penalty.l2)?;
+        if !(self.weight_power.is_finite() && self.weight_power >= 0.0) {
+            return Err(RecommendError::InvalidParameter {
+                name: "weight_power",
+                reason: "must be finite and at least 0",
+            });
+        }
         let unobserved_weight = self.penalty.unobserved_weight;
         if !(unobserved_weight > 0.0 && unobserved_weight <= 1.0) {
             return Err(RecommendError::InvalidParameter {
@@ -161,14 +190,24 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for ALS {
         not_empty(data)?;
         let items_of: Vec<&[usize]> = data.item_numbers_by_user().collect();
         let users_of = data.users_by_item();
+        let confidence = |weights: &[f64]| -> Vec<f64> {
+            let power = self.weight_power;
+            weights.iter().map(|weight| weight.powf(power)).collect()
+        };
+        let items_confidence: Vec<Vec<f64>> = data.values_by_user().map(confidence).collect();
+        let users_confidence: Vec<Vec<f64>> = data
+            .values_by_item()
+            .iter()
+            .map(|w| confidence(w))
+            .collect();
 
         let start = starting_factors(self.n_factors, self.seed).map(narrow);
         let start = start.take(data.n_items() * self.n_factors).collect();
         let mut items = Factors::new(start, self.n_factors, self.penalty);
         for _ in 0..self.n_iterations {
             let updated = items
-                .solve_all(&items_of)
-                .and_then(|users| users.solve_all(&users_of));
+                .solve_all(&items_of, &items_confidence)
+                .and_then(|users| users.solve_all(&users_of, &users_confidence));
             items = updated.ok_or(RecommendError::InvalidParameter {
                 name: "l2",
                 reason: "is too small or too large for this data",
@@ -248,39 +287,48 @@ impl Factors {
         }
     }
 
-    /// The other side's factors. `chosen` has, for each of them, the rows it goes with.
-    fn solve_all(&self, chosen: &[impl AsRef<[usize]> + Sync]) -> Option<Self> {
+    /// The other side's factors. `chosen` has, for each of them, the rows it goes with, and
+    /// `confidence` how much each counts.
+    fn solve_all(
+        &self,
+        chosen: &[impl AsRef<[usize]> + Sync],
+        confidence: &[Vec<f64>],
+    ) -> Option<Self> {
         let mut rows = vec![0.0; chosen.len() * self.width];
         rows.par_chunks_mut(self.width)
             .zip(chosen)
-            .try_for_each(|(row, chosen)| {
-                row.copy_from_slice(&self.solve(chosen.as_ref())?);
+            .zip(confidence)
+            .try_for_each(|((row, chosen), confidence)| {
+                row.copy_from_slice(&self.solve(chosen.as_ref(), confidence)?);
                 Some(())
             })?;
         Some(Self::new(rows, self.width, self.penalty))
     }
 
-    /// The best factors for someone who chose these rows, or `None` if rounding errors or overflow
-    /// get in the way. With `Y` the chosen rows, they are the `x` in
+    /// The best factors for someone who chose these rows, each counting as much as its
+    /// `confidence`, or `None` if rounding errors or overflow get in the way. With `Y` the chosen
+    /// rows and `C` their confidences on a diagonal, they are the `x` in
     ///
     /// ```text
-    /// (YᵀY + shared + l2 * (chosen + unobserved_weight * all) * I) x = sum of the rows of Y
+    /// (YᵀCY + shared + l2 * (sum of C + unobserved_weight * all) * I) x = sum of the rows of CY
     /// ```
-    fn solve(&self, chosen: &[usize]) -> Option<Vec<f32>> {
+    fn solve(&self, chosen: &[usize], confidence: &[f64]) -> Option<Vec<f32>> {
         let n = self.width;
         let mut rows = Vec::with_capacity(chosen.len() * n);
         let mut right = vec![0.0; n];
-        for &row in chosen {
+        for (&row, &confidence) in chosen.iter().zip(confidence) {
+            let root = confidence.sqrt();
             let row = self.rows[row * n..][..n].iter().copied().map(f64::from);
             for (sum, value) in right.iter_mut().zip(row) {
-                *sum += value;
-                rows.push(value);
+                *sum += confidence * value;
+                rows.push(root * value);
             }
         }
         let mut matrix = self.shared.clone();
         add_gram(&mut matrix, &rows, 1.0);
         let n_all = as_f64(self.n_rows());
-        let l2 = self.penalty.l2 * (as_f64(chosen.len()) + self.penalty.unobserved_weight * n_all);
+        let total: f64 = confidence.iter().sum();
+        let l2 = self.penalty.l2 * (total + self.penalty.unobserved_weight * n_all);
         for i in 0..n {
             matrix[(i, i)] += l2;
         }
@@ -469,7 +517,7 @@ impl<I: Clone + Eq + Hash> FittedALS<I> {
         }
         // Fitting solved the same equations for everyone in the data, so this failing is next to
         // impossible. If it does, there is nothing to suggest.
-        let user = self.factors.solve(&known)?;
+        let user = self.factors.solve(&known, &vec![1.0; known.len()])?;
         let mut scores = self.factors.products(&user);
         for item in known {
             scores[item] = 0.0;

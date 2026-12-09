@@ -53,6 +53,49 @@ fn scores_match_numpy() {
 }
 
 #[test]
+fn weighted_scores_match_numpy() {
+    let weighted = Interactions::weighted([
+        (1, 'a', 4.0),
+        (1, 'b', 1.0),
+        (2, 'b', 9.0),
+        (2, 'a', 1.0),
+        (3, 'a', 1.0),
+        (3, 'c', 4.0),
+        (4, 'a', 1.0),
+        (5, 'b', 1.0),
+        (5, 'c', 1.0),
+    ])
+    .unwrap();
+    // From `reference/als.py`, with each choice counting as the square root of its weight.
+    let model = config().with_weight_power(0.5).fit(&weighted).unwrap();
+    assert_ranked(
+        &model.recommend(&['a'], 10),
+        &[('b', 0.406_966), ('c', 0.063_082)],
+    );
+    assert_ranked(
+        &model.recommend(&['c'], 10),
+        &[('b', 0.089_110), ('a', 0.053_223)],
+    );
+    assert_ranked(&model.recommend(&['a', 'b'], 10), &[('c', 0.135_611)]);
+}
+
+#[test]
+fn weights_are_ignored_at_a_power_of_zero() {
+    let pairs = [(1, 'a'), (1, 'b'), (2, 'b'), (2, 'a'), (3, 'a'), (3, 'c')];
+    let pairs = pairs.into_iter().chain([(4, 'a'), (5, 'b'), (5, 'c')]);
+    let heavy = pairs.map(|(user, item)| (user, item, f64::from(user) * 3.0));
+    let heavy = Interactions::weighted(heavy).unwrap();
+    let model = config().with_weight_power(0.0).fit(&heavy).unwrap();
+    let unweighted = fitted();
+    for history in [&['a'][..], &['c'], &['a', 'b']] {
+        assert_eq!(
+            model.recommend(history, 10),
+            unweighted.recommend(history, 10)
+        );
+    }
+}
+
+#[test]
 fn repeated_and_unknown_items_in_the_history_change_nothing() {
     let model = fitted();
     assert_eq!(
@@ -96,6 +139,8 @@ fn bad_settings_and_empty_data_are_refused() {
             config().with_unobserved_weight(f64::NAN),
             "unobserved_weight",
         ),
+        (config().with_weight_power(-0.5), "weight_power"),
+        (config().with_weight_power(f64::NAN), "weight_power"),
     ];
     for (config, setting) in bad {
         match config.fit(&data()) {

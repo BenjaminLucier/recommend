@@ -21,7 +21,8 @@ machine learning on feature data.
   catalogues of up to tens of thousands of items.
 - **`NextItem`**: what people choose next, from what they chose just before. Where order matters,
   it is far more accurate than the others.
-- **`ALS`**: matrix factorisation, for catalogues too big for `EASE`.
+- **`ALS`**: matrix factorisation, for catalogues too big for `EASE`. It is the one that uses
+  weights, such as play counts, from `Interactions::weighted` or repeated pairs.
   `with_new_items` adds items nobody has chosen yet, from tags such as genres, without fitting
   again.
 - **`Popularity`**: the baseline to beat, and a fallback for people with no history.

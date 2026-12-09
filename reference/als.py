@@ -17,13 +17,16 @@ def starting_factors(n_rows: int, n_factors: int, seed: int) -> np.ndarray:
 
 
 def solve(chosen: csr_matrix, other: np.ndarray, l2: float, unobserved: float) -> np.ndarray:
-    """The best factors for each row of `chosen`, given the other side's."""
+    """The best factors for each row of `chosen`, given the other side's. Its values are how much
+    each choice counts."""
     shared = unobserved * other.T @ other
     factors = np.zeros((chosen.shape[0], other.shape[1]))
     for row in np.flatnonzero(np.diff(chosen.indptr)):
-        own = other[chosen.indices[chosen.indptr[row] : chosen.indptr[row + 1]]]
-        penalty = l2 * (len(own) + unobserved * len(other)) * np.eye(other.shape[1])
-        factors[row] = np.linalg.solve(own.T @ own + shared + penalty, own.sum(axis=0))
+        span = slice(chosen.indptr[row], chosen.indptr[row + 1])
+        own, confidence = other[chosen.indices[span]], chosen.data[span]
+        penalty = l2 * (confidence.sum() + unobserved * len(other)) * np.eye(other.shape[1])
+        gram = own.T @ (confidence[:, None] * own)
+        factors[row] = np.linalg.solve(gram + shared + penalty, confidence @ own)
     return factors
 
 

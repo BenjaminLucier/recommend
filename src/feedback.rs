@@ -11,7 +11,8 @@ pub trait Feedback: sealed::Sealed {
 
 /// What people did: clicks, plays, purchases.
 ///
-/// An item someone never touched says little. They may dislike it, or not know it exists.
+/// An item someone never touched says little. They may dislike it, or not know it exists. Each
+/// interaction has a weight: how many times it happened, or how much, such as minutes listened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Implicit;
 
@@ -22,8 +23,8 @@ pub struct Implicit;
 pub struct Explicit;
 
 impl Feedback for Implicit {
-    /// Nothing: an interaction is there or it isn't.
-    type Value = ();
+    /// The weight.
+    type Value = f64;
 }
 
 impl Feedback for Explicit {

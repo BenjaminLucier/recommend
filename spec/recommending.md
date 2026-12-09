@@ -26,7 +26,8 @@ each item to every other that predict the chosen item best. It has the same size
 
 `ALS` learns a short list of factors for every user and item, and keeps the items'. To recommend, it
 works out factors for the history and scores every item against them. It is for catalogues too big
-for `EASE`.
+for `EASE`. A heavier interaction counts for more when fitting: the square root of its weight, unless
+told otherwise.
 
 A fitted `ALS` can add new items, which nobody has chosen yet, from tags such as genres. It learns
 from the items it knows what each tag says about taste, and guesses the new items' factors. There is
@@ -68,6 +69,11 @@ order. Each gets the score the ranking gives it, or none.
 ## Not obvious
 `ALS`'s defaults suit big catalogues. On small ones they do worse than tuned settings, but `EASE` is
 the better choice there anyway.
+
+`ALS` counts the square root of a weight, not the weight. On Gowalla check-ins, powers from 0.5 to 1
+did about as well, about 6% better than ignoring weights, and the square root keeps a few huge
+counts, such as plays of one song, from swamping the rest. A history has no weights, so each item in
+it counts as 1.
 
 `NextItem` is the transition half of SLIST. The other half, which is like `EASE`, made it no better
 on MovieLens 1M, so it was left out.

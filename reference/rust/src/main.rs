@@ -53,14 +53,18 @@ fn main() -> Result<()> {
         }
         "als" => {
             let settings: Vec<&str> = setting.split(',').collect();
-            let [n_factors, n_iterations, l2, unobserved_weight] = settings.as_slice() else {
-                anyhow::bail!("als takes n_factors,n_iterations,l2,unobserved_weight");
+            let [n_factors, n_iterations, l2, unobserved_weight, rest @ ..] = settings.as_slice()
+            else {
+                anyhow::bail!("als takes n_factors,n_iterations,l2,unobserved_weight[,weight_power]");
             };
-            let config = ALS::new()
+            let mut config = ALS::new()
                 .with_n_factors(n_factors.parse()?)
                 .with_n_iterations(n_iterations.parse()?)
                 .with_l2(l2.parse()?)
                 .with_unobserved_weight(unobserved_weight.parse()?);
+            if let [weight_power] = rest {
+                config = config.with_weight_power(weight_power.parse()?);
+            }
             run(&config, &train, &test, k, &folder.join("als.bin"))?;
             Ok(())
         }
