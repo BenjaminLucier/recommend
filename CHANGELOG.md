@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.3](https://github.com/BenjaminLucier/recommend/compare/v0.0.2...v0.0.3) - 2026-12-09
+
+### Added
+
+- predict ratings with Bias and BiasedMF ([#7](https://github.com/BenjaminLucier/recommend/pull/7))
+
 ## [0.0.2](https://github.com/BenjaminLucier/recommend/compare/v0.0.1...v0.0.2) - 2026-12-09
 
 ### Added
