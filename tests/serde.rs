@@ -3,7 +3,8 @@
 
 use recommend::{
     ALS, Bias, BiasedMF, EASE, Fit, FittedALS, FittedBias, FittedBiasedMF, FittedEASE,
-    FittedItemKNN, FittedNextItem, Interactions, ItemKNN, NextItem, Popularity, Predict, Recommend,
+    FittedItemKNN, FittedNextItem, Interactions, ItemKNN, NextItem, Popularity, Predict, RP3beta,
+    Recommend,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -39,6 +40,7 @@ fn every_model_recommends_the_same_after_loading() {
     let knn = ItemKNN::new().fit(&data).unwrap();
     assert_comes_back(&popularity);
     assert_comes_back(&knn);
+    assert_comes_back(&RP3beta::new().fit(&data).unwrap());
     assert_comes_back(&ALS::new().with_n_factors(2).fit(&data).unwrap());
     assert_comes_back(&EASE::new().with_l2(1.0).fit(&data).unwrap());
     assert_comes_back(&NextItem::new().with_l2(1.0).fit(&data).unwrap());

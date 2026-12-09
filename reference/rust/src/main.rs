@@ -10,7 +10,7 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use recommend::{
-    ALS, Bias, BiasedMF, EASE, Fit, Interactions, ItemKNN, NextItem, Popularity, Predict,
+    ALS, Bias, BiasedMF, EASE, Fit, Interactions, ItemKNN, NextItem, Popularity, Predict, RP3beta,
     RankingReport, Recommend, Recommendation, evaluate, evaluate_new_items, evaluate_next,
     evaluate_ratings,
 };
@@ -20,7 +20,9 @@ type Data = Interactions<u32, u32>;
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [folder, k, model, setting] = args.as_slice() else {
-        anyhow::bail!("usage: reference <folder> <k> <knn|ease|als|new|next|ratings> <settings>");
+        anyhow::bail!(
+            "usage: reference <folder> <k> <knn|rp3|ease|als|new|next|ratings> <settings>"
+        );
     };
     let folder = Path::new(folder);
     if model == "ratings" {
@@ -46,6 +48,22 @@ fn main() -> Result<()> {
             });
             write(&folder.join("similar.bin"), similar)
         }
+        "rp3" => {
+            let settings: Vec<&str> = setting.split(',').collect();
+            let [n_neighbors, alpha, beta] = settings.as_slice() else {
+                anyhow::bail!("rp3 takes n_neighbors,alpha,beta");
+            };
+            let config = RP3beta::new()
+                .with_n_neighbors(n_neighbors.parse()?)
+                .with_alpha(alpha.parse()?)
+                .with_beta(beta.parse()?);
+            let model = run(&config, &train, &test, k, &folder.join("rp3.bin"))?;
+            let similar = train.items().iter().map(|item| {
+                let similar = model.similar_items(item, usize::MAX);
+                (*item, similar.expect("the model knows every training item"))
+            });
+            write(&folder.join("similar-rp3.bin"), similar)
+        }
         "ease" => {
             let config = EASE::new().with_l2(setting.parse()?);
             run(&config, &train, &test, k, &folder.join("ease.bin"))?;
@@ -55,7 +73,9 @@ fn main() -> Result<()> {
             let settings: Vec<&str> = setting.split(',').collect();
             let [n_factors, n_iterations, l2, unobserved_weight, rest @ ..] = settings.as_slice()
             else {
-                anyhow::bail!("als takes n_factors,n_iterations,l2,unobserved_weight[,weight_power]");
+                anyhow::bail!(
+                    "als takes n_factors,n_iterations,l2,unobserved_weight[,weight_power]"
+                );
             };
             let mut config = ALS::new()
                 .with_n_factors(n_factors.parse()?)

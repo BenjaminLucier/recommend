@@ -1,11 +1,9 @@
 use std::borrow::Borrow;
-use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use crate::check::{at_least_one, not_empty};
-use crate::ids::Ids;
 use crate::maths::cast::as_f64;
-use crate::scored::{Scored, keep_best, named, ranking};
+use crate::models::item_neighbors::ItemNeighbors;
 use crate::{Fit, Interactions, Ranking, Recommend, Recommendation, Result};
 
 /// Recommends items that share users with the ones in the history: people who chose this also
@@ -58,42 +56,16 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for ItemKNN {
     fn fit(&self, data: &Interactions<U, I>) -> Result<FittedItemKNN<I>> {
         at_least_one("n_neighbors", self.n_neighbors)?;
         not_empty(data)?;
-
-        let histories: Vec<&[usize]> = data.item_numbers_by_user().collect();
-        let users_of = data.users_by_item();
-        let n_users: Vec<f64> = users_of.iter().map(|users| as_f64(users.len())).collect();
-
-        // How many users each item shares with the current one. Reset after each item by
-        // visiting only the items that were counted.
-        let mut n_shared = vec![0_u32; data.n_items()];
-        let mut neighbors = Vec::with_capacity(data.n_items());
-        for (item, users) in users_of.iter().enumerate() {
-            let mut sharing = Vec::new();
-            for &user in users {
-                for &other in histories[user] {
-                    if other != item {
-                        if n_shared[other] == 0 {
-                            sharing.push(other);
-                        }
-                        n_shared[other] += 1;
-                    }
-                }
-            }
-            let mut similar: Vec<Scored> = sharing
-                .into_iter()
-                .map(|other| Scored {
-                    item: other,
-                    score: f64::from(std::mem::take(&mut n_shared[other]))
-                        / (n_users[item] * n_users[other]).sqrt(),
-                })
-                .collect();
-            keep_best(&mut similar, self.n_neighbors);
-            similar.shrink_to_fit();
-            neighbors.push(similar);
-        }
+        let n_users: Vec<f64> = data
+            .users_by_item()
+            .iter()
+            .map(|u| as_f64(u.len()))
+            .collect();
+        let cosine = |item: usize, other: usize, n_shared: f64| {
+            n_shared / (n_users[item] * n_users[other]).sqrt()
+        };
         Ok(FittedItemKNN {
-            items: data.item_ids().clone(),
-            neighbors,
+            neighbors: ItemNeighbors::learn(data, self.n_neighbors, |_| 1.0, cosine),
         })
     }
 }
@@ -104,40 +76,12 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for ItemKNN {
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
     serde(
-        try_from = "SavedItemKNN<I>",
+        transparent,
         bound(deserialize = "I: serde::Deserialize<'de> + Clone + Eq + Hash")
     )
 )]
 pub struct FittedItemKNN<I> {
-    items: Ids<I>,
-    /// Each item's nearest neighbours and their similarities, most similar first.
-    neighbors: Vec<Vec<Scored>>,
-}
-
-/// A saved [`FittedItemKNN`], before it is checked.
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(bound = "I: serde::Deserialize<'de> + Clone + Eq + Hash")]
-struct SavedItemKNN<I> {
-    items: Ids<I>,
-    neighbors: Vec<Vec<Scored>>,
-}
-
-#[cfg(feature = "serde")]
-impl<I> TryFrom<SavedItemKNN<I>> for FittedItemKNN<I> {
-    type Error = &'static str;
-
-    fn try_from(saved: SavedItemKNN<I>) -> Result<Self, &'static str> {
-        let n_items = saved.items.as_slice().len();
-        let mut neighbors = saved.neighbors.iter().flatten();
-        if saved.neighbors.len() != n_items || neighbors.any(|n| n.item >= n_items) {
-            return Err("the neighbours don't match the items");
-        }
-        Ok(Self {
-            items: saved.items,
-            neighbors: saved.neighbors,
-        })
-    }
+    neighbors: ItemNeighbors<I>,
 }
 
 impl<I: Clone + Eq + Hash> FittedItemKNN<I> {
@@ -160,41 +104,16 @@ impl<I: Clone + Eq + Hash> FittedItemKNN<I> {
         I: Borrow<Q>,
         Q: Eq + Hash + ?Sized,
     {
-        let neighbors = &self.neighbors[self.items.find(item)?];
-        let named = |&scored| named(scored, self.items.as_slice());
-        Some(neighbors.iter().take(k).map(named).collect())
+        self.neighbors.similar(item, k)
     }
 }
 
 impl<I: Clone + Eq + Hash> Recommend<I> for FittedItemKNN<I> {
     fn rank<'a>(&'a self, history: &[I]) -> Ranking<'a, I> {
-        let scores = self.scores(history);
-        let candidates = scores
-            .into_iter()
-            .map(|(item, score)| Scored { item, score });
-        ranking(candidates.collect(), self.items.as_slice())
+        self.neighbors.rank(history)
     }
 
     fn score(&self, history: &[I], items: &[I]) -> Vec<Option<f64>> {
-        let scores = self.scores(history);
-        let score = |item| scores.get(&self.items.find(item)?).copied();
-        items.iter().map(score).collect()
-    }
-}
-
-impl<I: Clone + Eq + Hash> FittedItemKNN<I> {
-    /// The score of every neighbour of the history's items, by number, without those items.
-    fn scores(&self, history: &[I]) -> HashMap<usize, f64> {
-        let mut seen = HashSet::new();
-        let mut scores: HashMap<usize, f64> = HashMap::new();
-        for item in history.iter().filter_map(|item| self.items.find(item)) {
-            if seen.insert(item) {
-                for neighbor in &self.neighbors[item] {
-                    *scores.entry(neighbor.item).or_default() += neighbor.score;
-                }
-            }
-        }
-        scores.retain(|item, _| !seen.contains(item));
-        scores
+        self.neighbors.score(history, items)
     }
 }

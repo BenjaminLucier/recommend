@@ -17,6 +17,8 @@ machine learning on feature data.
 - **`Interactions`**, the data models learn from. It takes your own id types, and keeps what people
   did (clicks, plays, purchases) apart from what they said (ratings).
 - **`ItemKNN`**: people who chose this also chose that.
+- **`RP3beta`**: like `ItemKNN`, with a setting for how much popular items are held back. Tuned,
+  it can beat `ALS` where people mostly go back to popular things, as on Gowalla.
 - **`EASE`**: learns how all items relate at once. More accurate than `ItemKNN` on MovieLens, for
   catalogues of up to tens of thousands of items.
 - **`NextItem`**: what people choose next, from what they chose just before. Where order matters,

@@ -1,7 +1,7 @@
 //! Leaving items out and falling back to another model, with every model.
 
 use recommend::{
-    ALS, EASE, Fit, Interactions, ItemKNN, NextItem, Popularity, Recommend, Recommendation,
+    ALS, EASE, Fit, Interactions, ItemKNN, NextItem, Popularity, RP3beta, Recommend, Recommendation,
 };
 
 /// a, b and c go together, a and b the most. d and e are a world of their own, and e is the more
@@ -12,7 +12,7 @@ fn data() -> Interactions<u32, char> {
     Interactions::implicit(rows.flat_map(|(user, items)| items.chars().map(move |i| (user, i))))
 }
 
-fn models() -> [(&'static str, Box<dyn Recommend<char>>); 5] {
+fn models() -> [(&'static str, Box<dyn Recommend<char>>); 6] {
     let data = data();
     [
         (
@@ -20,6 +20,7 @@ fn models() -> [(&'static str, Box<dyn Recommend<char>>); 5] {
             Box::new(Popularity::new().fit(&data).unwrap()),
         ),
         ("ItemKNN", Box::new(ItemKNN::new().fit(&data).unwrap())),
+        ("RP3beta", Box::new(RP3beta::new().fit(&data).unwrap())),
         (
             "ALS",
             Box::new(ALS::new().with_n_factors(2).fit(&data).unwrap()),

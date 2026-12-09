@@ -16,6 +16,8 @@ It fails if any of these differ by more than 1e-9, 1e-5 for `EASE`'s scores, or
 - each item's neighbour similarities, from implicit's `CosineRecommender`
 - each user's `ItemKNN` scores, from multiplying the history and similarity matrices in SciPy
 - each user's `EASE` scores, with NumPy's matrix inverse
+- `RP3beta`'s neighbour similarities and each user's scores, from SciPy's sparse matrices, on ml-1m
+  only
 - each user's `NextItem` scores, from building every example in NumPy, on ml-1m
 - each user's `ALS` scores, fitted from start to finish in NumPy, on ml-1m only, and on weighted
   data in the tests
@@ -36,18 +38,33 @@ whole process, data included.
 | | `ItemKNN` | 0.0681 | 0.0987 | 0.12 s | 34 µs | 37 MB |
 | | implicit's kNN | 0.0681 | 0.0987 | 0.14 s | 20 µs | 102 MB |
 | | `EASE` | 0.0871 | 0.1115 | 0.29 s | 59 µs | 374 MB |
+| | `RP3beta` | 0.0678 | 0.1011 | 0.22 s | 113 µs | 50 MB |
 | | `ALS` | 0.0763 | 0.0932 | 0.18 s | 60 µs | 58 MB |
 | ml-20m | `Popularity` | 0.0560 | 0.0647 | | | |
 | | `ItemKNN` | 0.0881 | 0.0974 | 2.06 s | 28 µs | 511 MB |
 | | implicit's kNN | 0.0881 | 0.0974 | 2.26 s | 19 µs | 614 MB |
 | | `EASE` | 0.1083 | 0.1171 | 14.89 s | 278 µs | 7,555 MB |
+| | `RP3beta` | 0.0874 | 0.0947 | 2.81 s | 84 µs | 693 MB |
 | | `ALS` | 0.0948 | 0.0991 | 3.93 s | 185 µs | 818 MB |
 | gowalla | `Popularity` | 0.0091 | 0.0076 | | | |
 | | `ItemKNN` | 0.0134 | 0.0111 | 5.12 s | 52 µs | 817 MB |
 | | implicit's kNN | 0.0133 | 0.0113 | 9.30 s | 28 µs | 1,169 MB |
+| | `RP3beta` | 0.0195 | 0.0154 | 15.10 s | 161 µs | 2,261 MB |
 | | `ALS` | 0.0314 | 0.0306 | 9.68 s | 12,833 µs | 1,936 MB |
 
 `EASE` isn't run on gowalla, which has far too many items for it.
+
+`RP3beta`'s `beta` matters most. These are NDCG@10 with an `alpha` of 0.5:
+
+| `beta` | ml-1m | ml-20m | gowalla |
+| --- | --- | --- | --- |
+| 0 | 0.0895 | | 0.0464 |
+| 0.25 | | | 0.0390 |
+| 0.5, the default | 0.1011 | 0.0947 | 0.0154 |
+| 0.6 | | 0.0967 | |
+
+On gowalla, popular places are where people go next, so holding them back hurts: with a `beta`
+of 0, `RP3beta` beats `ALS`. Its fit there is slow because so many places share visitors.
 
 Gowalla's visits repeat, so `ALS` counts a place visited more often for more: the square root of the
 number of visits, by default. Ignoring them, with a `weight_power` of 0, gives 0.0297 and 0.0293.

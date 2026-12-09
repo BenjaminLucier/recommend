@@ -14,6 +14,7 @@ from scipy.sparse import csr_matrix
 
 import als
 import next_item
+import rp3beta
 from prepare import RECORD, SOURCES, prepare, prepare_new_items, prepare_ratings, prepare_sequences
 
 HERE = Path(__file__).parent
@@ -26,6 +27,10 @@ EASE_DATASETS = ("ml-1m", "ml-20m")
 N_FACTORS, N_ITERATIONS, ALS_L2, UNOBSERVED_WEIGHT = 64, 8, 0.0003, 0.1
 # The NumPy version is too slow for the others.
 ALS_CHECKED = ("ml-1m",)
+# RP3beta's defaults.
+RP3_NEIGHBORS, RP3_ALPHA, RP3_BETA = 100, 0.5, 0.5
+# SciPy runs out of memory comparing every pair of items in the others.
+RP3_CHECKED = ("ml-1m",)
 
 
 def run(*command: str | Path) -> dict:
@@ -116,6 +121,25 @@ def expected_ease_scores(histories: csr_matrix, users: np.ndarray) -> np.ndarray
     return table
 
 
+def check_rp3(
+    folder: Path, histories: csr_matrix, report: dict, users: np.ndarray, relevant: csr_matrix
+) -> tuple[float, float, float]:
+    """The largest differences in RP3beta's neighbours' similarities, in the recommendations' scores
+    and in their recall and NDCG."""
+    similar = np.fromfile(folder / "similar-rp3.bin", RECORD)
+    n_items = histories.shape[1]
+    walk = rp3beta.similarities(histories, RP3_ALPHA, RP3_BETA).tocoo()
+    similarity_gap = np.abs(
+        top(similar["key"], similar["score"], n_items, RP3_NEIGHBORS)
+        - top(walk.row, walk.data, n_items, RP3_NEIGHBORS)
+    ).max()
+    matrix = csr_matrix(
+        (similar["score"], (similar["key"], similar["item"])), shape=(n_items, n_items)
+    )
+    expected = expected_scores(histories, matrix, users)
+    return similarity_gap, *check_model(folder / "rp3.bin", report, expected, relevant)
+
+
 def check_model(
     path: Path, report: dict, expected: np.ndarray, relevant: csr_matrix
 ) -> tuple[float, float]:
@@ -189,6 +213,17 @@ def bench(name: str) -> None:
         differ |= gaps[0] > 1e-5 or gaps[1] > 1e-9
         results.append(("`EASE`", ease["report"], ease))
         print("EASE's largest differences: score {:.1e}, metric {:.1e}".format(*gaps))
+
+    rp3 = run(binary, folder, str(K), "rp3", f"{RP3_NEIGHBORS},{RP3_ALPHA},{RP3_BETA}")
+    results.append(("`RP3beta`", rp3["report"], rp3))
+    if name in RP3_CHECKED:
+        gaps = check_rp3(folder, histories, rp3["report"], theirs["users"], relevant)
+        differ |= max(gaps) > 1e-9
+        print(
+            "RP3beta's largest differences: similarity {:.1e}, score {:.1e}, metric {:.1e}".format(
+                *gaps
+            )
+        )
 
     settings = f"{N_FACTORS},{N_ITERATIONS},{ALS_L2},{UNOBSERVED_WEIGHT}"
     ours = run(binary, folder, str(K), "als", settings)
