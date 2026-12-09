@@ -4,7 +4,8 @@ use std::hash::Hash;
 
 use rayon::prelude::*;
 
-use crate::count::as_f64;
+use crate::check::at_least_one;
+use crate::maths::cast::as_f64;
 use crate::{Explicit, Interactions, Predict, Recommend, RecommendError, Recommendation, Result};
 
 /// Measures how well a model finds the items people went on to choose.
@@ -200,12 +201,7 @@ where
     U: Clone + Eq + Hash + Sync,
     I: Clone + Eq + Hash + Sync + 'a,
 {
-    if k == 0 {
-        return Err(RecommendError::InvalidParameter {
-            name: "k",
-            reason: "must be at least 1",
-        });
-    }
+    at_least_one("k", k)?;
     let score = |user: &U| {
         let history: Vec<I> = train.history(user).into_iter().flatten().cloned().collect();
         let next: Vec<&I> = test.history(user).into_iter().flatten().collect();

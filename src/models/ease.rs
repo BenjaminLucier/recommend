@@ -1,15 +1,11 @@
 use std::hash::Hash;
 
-use faer::dyn_stack::{MemBuffer, MemStack};
-use faer::linalg::cholesky::llt::factor::{
-    LltRegularization, cholesky_in_place, cholesky_in_place_scratch,
-};
-use faer::linalg::matmul::triangular::{BlockStructure, matmul};
-use faer::linalg::triangular_inverse::invert_lower_triangular;
-use faer::{Accum, Mat, Par, Spec};
+use faer::Mat;
 
-use crate::ids::Ids;
-use crate::scored::positive_ranking;
+use crate::check::{fits, not_empty, positive};
+use crate::maths::cast::narrow;
+use crate::maths::linear::invert;
+use crate::models::item_weights::ItemWeights;
 use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Result};
 
 /// Learns how much each item says about every other, all at once.
@@ -104,21 +100,9 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for EASE {
     /// Besides the usual ones, `TooManyItems` above `max_items`, and `InvalidParameter` if `l2` is
     /// so small that rounding errors swamp it.
     fn fit(&self, data: &Interactions<U, I>) -> Result<FittedEASE<I>> {
-        if !(self.l2.is_finite() && self.l2 > 0.0) {
-            return Err(RecommendError::InvalidParameter {
-                name: "l2",
-                reason: "must be finite and above 0",
-            });
-        }
-        if data.n_interactions() == 0 {
-            return Err(RecommendError::EmptyInput);
-        }
-        if data.n_items() > self.max_items {
-            return Err(RecommendError::TooManyItems {
-                n_items: data.n_items(),
-                max_items: self.max_items,
-            });
-        }
+        positive("l2", self.l2)?;
+        not_empty(data)?;
+        fits(data.n_items(), self.max_items)?;
 
         let mut gram = shared_users(data);
         for item in 0..data.n_items() {
@@ -129,8 +113,7 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for EASE {
             reason: "is too small for this data",
         })?;
         Ok(FittedEASE {
-            items: data.item_ids().clone(),
-            weights: weights(&inverse),
+            weights: ItemWeights::new(data.item_ids().clone(), weights(&inverse)),
         })
     }
 }
@@ -153,52 +136,15 @@ fn shared_users<U, I>(data: &Interactions<U, I>) -> Mat<f64> {
     shared
 }
 
-/// The inverse of a symmetric positive definite matrix, or `None` if it isn't one. Reads and writes
-/// only the lower triangle.
-///
-/// With `matrix = L Lᵀ`, the inverse is `L⁻ᵀ L⁻¹`. faer's own `inverse` does the same with a third
-/// matrix of this size; this one puts the result where `L` was.
-fn invert(mut matrix: Mat<f64>) -> Option<Mat<f64>> {
-    let n = matrix.nrows();
-    let par = Par::rayon(0);
-    let scratch = cholesky_in_place_scratch::<f64>(n, par, Spec::default());
-    cholesky_in_place(
-        matrix.as_mut(),
-        LltRegularization::default(),
-        par,
-        MemStack::new(&mut MemBuffer::new(scratch)),
-        Spec::default(),
-    )
-    .ok()?;
-    let mut factor_inverse = Mat::zeros(n, n);
-    invert_lower_triangular(factor_inverse.as_mut(), matrix.as_ref(), par);
-    matmul(
-        matrix.as_mut(),
-        BlockStructure::TriangularLower,
-        Accum::Replace,
-        factor_inverse.transpose(),
-        BlockStructure::TriangularUpper,
-        factor_inverse.as_ref(),
-        BlockStructure::TriangularLower,
-        1.0,
-        par,
-    );
-    Some(matrix)
-}
-
 /// `-P[i, j] / P[j, j]` row by row, with a diagonal of 0, from the lower triangle of `P`.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "f32 halves the model's size, and its 7 digits are plenty for ranking"
-)]
 fn weights(inverse: &Mat<f64>) -> Vec<f32> {
     let n = inverse.nrows();
     let mut weights = vec![0.0; n * n];
     for a in 0..n {
         let column = inverse.col_as_slice(a);
         for b in a + 1..n {
-            weights[b * n + a] = (-column[b] / column[a]) as f32;
-            weights[a * n + b] = (-column[b] / inverse[(b, b)]) as f32;
+            weights[b * n + a] = narrow(-column[b] / column[a]);
+            weights[a * n + b] = narrow(-column[b] / inverse[(b, b)]);
         }
     }
     weights
@@ -210,55 +156,18 @@ fn weights(inverse: &Mat<f64>) -> Vec<f32> {
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
     serde(
-        try_from = "SavedEASE<I>",
+        transparent,
         bound(deserialize = "I: serde::Deserialize<'de> + Clone + Eq + Hash")
     )
 )]
 pub struct FittedEASE<I> {
-    items: Ids<I>,
-    /// Row `i` is what having item `i` adds to every item's score.
-    weights: Vec<f32>,
-}
-
-/// A saved [`FittedEASE`], before it is checked.
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(bound = "I: serde::Deserialize<'de> + Clone + Eq + Hash")]
-struct SavedEASE<I> {
-    items: Ids<I>,
-    weights: Vec<f32>,
-}
-
-#[cfg(feature = "serde")]
-impl<I> TryFrom<SavedEASE<I>> for FittedEASE<I> {
-    type Error = &'static str;
-
-    fn try_from(saved: SavedEASE<I>) -> Result<Self, &'static str> {
-        let n_items = saved.items.as_slice().len();
-        if n_items.checked_mul(n_items) != Some(saved.weights.len()) {
-            return Err("the weights don't match the items");
-        }
-        Ok(Self {
-            items: saved.items,
-            weights: saved.weights,
-        })
-    }
+    weights: ItemWeights<I>,
 }
 
 impl<I: Clone + Eq + Hash> Recommend<I> for FittedEASE<I> {
     fn rank<'a>(&'a self, history: &[I]) -> Ranking<'a, I> {
-        let items = self.items.as_slice();
-        let known = self.items.find_all(history);
-        let mut scores = vec![0.0; items.len()];
-        for item in &known {
-            let row = &self.weights[item * items.len()..][..items.len()];
-            for (score, &weight) in scores.iter_mut().zip(row) {
-                *score += f64::from(weight);
-            }
-        }
-        for item in known {
-            scores[item] = 0.0;
-        }
-        positive_ranking(scores, items)
+        let known = self.weights.items().find_all(history);
+        self.weights
+            .rank(known.iter().map(|&item| (item, 1.0)), &known)
     }
 }

@@ -1,4 +1,4 @@
-use crate::count::as_f64;
+use crate::maths::cast::as_f64;
 
 /// Small random factors to start from, the same for the same seed on every machine: `SplitMix64`,
 /// spread evenly around 0, and smaller the more factors there are.

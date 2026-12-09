@@ -106,9 +106,11 @@ fn a_model_that_does_not_fit_together_is_refused() {
     let mf = json!({"items": ["a"], "side": side, "scale": scale, "l2": 1.0});
     assert_refused::<FittedBiasedMF<char>>(mf, "the factors don't match the items");
     let recency = json!({"ratio": 0.5, "window": 2});
-    let next = json!({"items": ["a", "b"], "weights": [0, 0], "recency": recency});
+    let transitions = json!({"items": ["a", "b"], "weights": [0, 0]});
+    let next = json!({"transitions": transitions, "recency": recency});
     assert_refused::<FittedNextItem<char>>(next, "the weights don't match the items");
     let recency = json!({"ratio": 1.5, "window": 2});
-    let next = json!({"items": ["a"], "weights": [0], "recency": recency});
+    let transitions = json!({"items": ["a"], "weights": [0]});
+    let next = json!({"transitions": transitions, "recency": recency});
     assert_refused::<FittedNextItem<char>>(next, "the recency is out of range");
 }

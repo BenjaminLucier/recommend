@@ -2,7 +2,8 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::hash::Hash;
 
-use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Recommendation, Result};
+use crate::check::not_empty;
+use crate::{Fit, Interactions, Ranking, Recommend, Recommendation, Result};
 
 /// Recommends what most people interacted with, the same for everyone.
 ///
@@ -24,9 +25,7 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for Popularity {
     type Fitted = FittedPopularity<I>;
 
     fn fit(&self, data: &Interactions<U, I>) -> Result<FittedPopularity<I>> {
-        if data.n_interactions() == 0 {
-            return Err(RecommendError::EmptyInput);
-        }
+        not_empty(data)?;
         let mut n_users = vec![0_u32; data.n_items()];
         for &item in data.item_numbers() {
             n_users[item] += 1;

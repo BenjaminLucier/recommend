@@ -1,5 +1,5 @@
 ---
-code: [src/interactions.rs, src/feedback.rs, src/ids.rs, src/error.rs]
+code: [src/interactions.rs, src/feedback.rs, src/ids.rs, src/check.rs, src/error.rs]
 tests: [tests/interactions.rs]
 ---
 # Interactions

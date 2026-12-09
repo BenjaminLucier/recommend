@@ -55,31 +55,18 @@
 //!   Use a binary one for [`EASE`], whose weights are large. While this crate is `0.0.x`, load a
 //!   model with the version that saved it.
 
-mod als;
-mod bias;
-mod biased_mf;
-mod count;
-mod ease;
+mod check;
 mod error;
 mod evaluate;
 mod fallback;
 mod feedback;
 mod ids;
 mod interactions;
-mod item_knn;
-mod linear;
-mod next_item;
-mod popularity;
-mod random;
-mod scale;
+mod maths;
+mod models;
 mod scored;
-mod tags;
 mod traits;
 
-pub use als::{ALS, FittedALS};
-pub use bias::{Bias, FittedBias};
-pub use biased_mf::{BiasedMF, FittedBiasedMF};
-pub use ease::{EASE, FittedEASE};
 pub use error::{RecommendError, Result};
 pub use evaluate::{
     RankingReport, RatingReport, evaluate, evaluate_new_items, evaluate_next, evaluate_ratings,
@@ -87,9 +74,13 @@ pub use evaluate::{
 pub use fallback::WithFallback;
 pub use feedback::{Explicit, Feedback, Implicit};
 pub use interactions::Interactions;
-pub use item_knn::{FittedItemKNN, ItemKNN};
-pub use next_item::{FittedNextItem, NextItem};
-pub use popularity::{FittedPopularity, Popularity};
+pub use models::als::{ALS, FittedALS};
+pub use models::bias::{Bias, FittedBias};
+pub use models::biased_mf::{BiasedMF, FittedBiasedMF};
+pub use models::ease::{EASE, FittedEASE};
+pub use models::item_knn::{FittedItemKNN, ItemKNN};
+pub use models::next_item::{FittedNextItem, NextItem};
+pub use models::popularity::{FittedPopularity, Popularity};
 pub use traits::{Fit, Predict, Ranking, Recommend, Recommendation};
 
 /// Compiles the README's example.
