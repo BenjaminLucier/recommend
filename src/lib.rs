@@ -84,6 +84,7 @@ pub use models::ease::{EASE, FittedEASE};
 pub use models::item_knn::{FittedItemKNN, ItemKNN};
 pub use models::next_item::{FittedNextItem, NextItem};
 pub use models::popularity::{FittedPopularity, Popularity};
+pub use models::rp3beta::{FittedRP3beta, RP3beta};
 pub use traits::{Fit, Predict, Ranking, Recommend, Recommendation};
 
 /// Compiles the README's example.

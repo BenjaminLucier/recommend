@@ -1,6 +1,6 @@
 ---
-code: [src/traits.rs, src/models/popularity.rs, src/models/item_knn.rs, src/models/ease.rs, src/models/next_item.rs, src/models/item_weights.rs, src/models/als.rs, src/models/new_items.rs, src/fallback.rs, src/scored.rs]
-tests: [tests/popularity.rs, tests/item_knn.rs, tests/ease.rs, tests/next_item.rs, tests/als.rs, tests/production.rs]
+code: [src/traits.rs, src/models/popularity.rs, src/models/item_knn.rs, src/models/rp3beta.rs, src/models/item_neighbors.rs, src/models/ease.rs, src/models/next_item.rs, src/models/item_weights.rs, src/models/als.rs, src/models/new_items.rs, src/fallback.rs, src/scored.rs]
+tests: [tests/popularity.rs, tests/item_knn.rs, tests/rp3beta.rs, tests/ease.rs, tests/next_item.rs, tests/als.rs, tests/production.rs]
 ---
 # Recommending
 
@@ -16,6 +16,10 @@ for people with no history.
 `ItemKNN` finds items that share users. Two items are similar when many of the people who chose one
 chose the other, measured by cosine similarity. An item's score is the sum of its similarities to
 the items in the history.
+
+`RP3beta` finds items the same way, but weighs them as a short random walk would: from an item to
+someone who chose it, then to something else they chose. Someone who chose many items links each
+pair less, and a popular item is held back by its popularity to the power `beta`.
 
 `EASE` learns a weight from every item to every other, all together. An item's score is the sum of
 the weights from the items in the history. It is for catalogues of up to tens of thousands of items.
@@ -53,9 +57,9 @@ order. Each gets the score the ranking gives it, or none.
 - Fitting on no interactions is refused.
 - Ties go to the item that appeared first in the data.
 - A model for implicit feedback can't be fitted on ratings: it doesn't compile.
-- `ItemKNN` keeps each item's 20 nearest neighbours unless told otherwise. An item is never its own
-  neighbour.
-- `ItemKNN`, `EASE`, `NextItem` and `ALS` have nothing for an empty history.
+- `ItemKNN` keeps each item's 20 nearest neighbours unless told otherwise, and `RP3beta` 100. An
+  item is never its own neighbour.
+- `ItemKNN`, `RP3beta`, `EASE`, `NextItem` and `ALS` have nothing for an empty history.
 - `EASE`, `NextItem` and `ALS` only recommend items with a score above 0.
 - `NextItem` only uses the last `5 * decay` items of a history, and a repeated item counts where
   it last appears.
@@ -74,6 +78,11 @@ the better choice there anyway.
 did about as well, about 6% better than ignoring weights, and the square root keeps a few huge
 counts, such as plays of one song, from swamping the rest. A history has no weights, so each item in
 it counts as 1.
+
+`RP3beta`'s `beta` decides most. On MovieLens 0.5 did best, a little better than `ItemKNN` on ml-1m
+and a little worse on ml-20m. On Gowalla check-ins, split by time, 0 did three times as well as 0.5
+and better than `ALS`: popular places are where people go next. The default is 0.5, which is never
+far behind `ItemKNN`.
 
 `NextItem` is the transition half of SLIST. The other half, which is like `EASE`, made it no better
 on MovieLens 1M, so it was left out.
