@@ -1,5 +1,6 @@
 //! Fits `recommend`'s models on a prepared dataset and writes what they learned. Run by `bench.py`.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::hint::black_box;
 use std::io::{BufWriter, Write};
@@ -10,7 +11,7 @@ use anyhow::{Context, Result};
 use rayon::prelude::*;
 use recommend::{
     ALS, Bias, BiasedMF, EASE, Fit, Interactions, ItemKNN, Popularity, Predict, RankingReport,
-    Recommend, Recommendation, evaluate, evaluate_ratings,
+    Recommend, Recommendation, evaluate, evaluate_new_items, evaluate_ratings,
 };
 
 type Data = Interactions<u32, u32>;
@@ -18,13 +19,16 @@ type Data = Interactions<u32, u32>;
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [folder, k, model, setting] = args.as_slice() else {
-        anyhow::bail!("usage: reference <folder> <k> <knn|ease|als|ratings> <settings>");
+        anyhow::bail!("usage: reference <folder> <k> <knn|ease|als|new|ratings> <settings>");
     };
     let folder = Path::new(folder);
     if model == "ratings" {
         return ratings(folder);
     }
     let k: usize = k.parse()?;
+    if model == "new" {
+        return new_items(folder, k, setting);
+    }
     let train = Interactions::implicit(read(&folder.join("train.bin"))?);
     let test = Interactions::implicit(read(&folder.join("test.bin"))?);
 
@@ -58,6 +62,35 @@ fn main() -> Result<()> {
         }
         other => anyhow::bail!("unknown model {other}"),
     }
+}
+
+/// Fits `ALS`, adds new items from a set of tags, and writes each test user's `k` best new ones.
+fn new_items(folder: &Path, k: usize, set: &str) -> Result<()> {
+    let train = Interactions::implicit(read(&folder.join("new-train.bin"))?);
+    let test = Interactions::implicit(read(&folder.join("new-test.bin"))?);
+    let tags = read(&folder.join(format!("tags-{set}.bin")))?;
+    let model = ALS::new().fit(&train)?;
+    let start = Instant::now();
+    let model = model.with_new_items(tags.into_iter().map(|(item, tag)| (item, [tag])))?;
+    let add = start.elapsed().as_secs_f64();
+
+    let known: HashSet<u32> = train.items().iter().copied().collect();
+    let histories: Vec<(u32, Vec<u32>)> = test
+        .users()
+        .iter()
+        .filter_map(|user| Some((*user, train.history(user)?.copied().collect())))
+        .collect();
+    let lists: Vec<_> = histories
+        .par_iter()
+        .map(|(user, history)| {
+            let new = model.rank(history).filter(|r| !known.contains(r.item));
+            (*user, new.take(k).collect())
+        })
+        .collect();
+    write(&folder.join("new.bin"), lists.into_iter())?;
+    let report = evaluate_new_items(&model, &train, &test, k)?;
+    println!("{{\"add_s\": {add}, \"report\": {}}}", json(&report));
+    Ok(())
 }
 
 /// Fits, times and evaluates the ratings models with their defaults, and writes `BiasedMF`'s

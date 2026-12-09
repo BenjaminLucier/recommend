@@ -20,8 +20,11 @@ machine learning on feature data.
 - **`EASE`**: learns how all items relate at once. More accurate than `ItemKNN` on MovieLens, for
   catalogues of up to tens of thousands of items.
 - **`ALS`**: matrix factorisation, for catalogues too big for `EASE`.
+  `with_new_items` adds items nobody has chosen yet, from tags such as genres, without fitting
+  again.
 - **`Popularity`**: the baseline to beat, and a fallback for people with no history.
-- **`evaluate`**: recall and NDCG on what people went on to choose.
+- **`evaluate`**: recall and NDCG on what people went on to choose. `evaluate_new_items` does the
+  same for new items.
 
 For ratings:
 
@@ -63,7 +66,7 @@ fn try_it(events: &[(u64, &'static str)]) -> recommend::Result<()> {
 
 ## Roadmap
 
-- **Hybrid:** models that also use what you know about users and items
+- **Hybrid:** recommending to new people from what you know about them
 - **Sequential:** what comes next in a session
 
 The aim is one or two of the best models for each, not every algorithm.

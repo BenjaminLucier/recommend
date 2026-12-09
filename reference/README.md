@@ -17,6 +17,7 @@ It fails if any of these differ by more than 1e-9, 1e-5 for `EASE`'s scores, or
 - each user's `ItemKNN` scores, from multiplying the history and similarity matrices in SciPy
 - each user's `EASE` scores, with NumPy's matrix inverse
 - each user's `ALS` scores, fitted from start to finish in NumPy, on ml-1m only
+- each user's scores for new items, fitted from start to finish in NumPy, on ml-1m only, to 1e-4
 - `BiasedMF`'s predictions, fitted from start to finish in NumPy, on ml-1m only, to 1e-6
 - RMSE and MAE, from a separate NumPy version given the same predictions
 - recall and NDCG, from a separate NumPy version given the same recommendations
@@ -52,6 +53,25 @@ NDCG is 0.101 on ml-1m and, for a tenth of the users, 0.108 on ml-20m.
 On gowalla the two kNNs recommend slightly different items. Most places have few visitors, so many
 neighbours tie for the last spots and each library keeps different ones. implicit also counts an
 item as its own neighbour, and sometimes drops it in a tie and keeps another item instead.
+
+### New items
+
+A random tenth of the films are held out of training completely. `ALS` with default settings adds
+them back from their tags, and its 10 best new films are compared with the ones each user liked.
+
+| dataset | new films by | recall@10 | NDCG@10 | time to add |
+| --- | --- | --- | --- | --- |
+| ml-1m, 368 new films | the most chosen | 0.2825 | 0.3635 | |
+| | `ALS`, genres and decade | 0.2067 | 0.2378 | under 0.01 s |
+| ml-20m, 2,102 new films | the most chosen | 0.3295 | 0.3365 | |
+| | `ALS`, genres and decade | 0.0882 | 0.0903 | 0.02 s |
+| | `ALS`, and the tag genome | 0.3374 | 0.3696 | 0.36 s |
+
+"The most chosen" is the same list for everyone, made from the test data. Nobody could know it for
+films that are really new, so it is a high bar.
+
+The tag genome describes films with up to 1,128 tags, such as "dystopia". It is partly made from
+people's reviews and ratings, so a film that is really new would have less to go on.
 
 ### Ratings
 

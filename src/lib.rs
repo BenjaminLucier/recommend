@@ -39,6 +39,9 @@
 //! For ratings, [`Bias`] and [`BiasedMF`] [`Predict`] what someone would rate an item, and
 //! [`evaluate_ratings`] measures how close they get.
 //!
+//! [`FittedALS::with_new_items`] adds items nobody has chosen yet, from tags such as genres.
+//! [`evaluate_new_items`] measures how well they are recommended.
+//!
 //! # In production
 //!
 //! - [`rank`](Recommend::rank) is an iterator over everything a model suggests, best first. Use
@@ -66,6 +69,7 @@ mod popularity;
 mod random;
 mod scale;
 mod scored;
+mod tags;
 mod traits;
 
 pub use als::{ALS, FittedALS};
@@ -73,7 +77,7 @@ pub use bias::{Bias, FittedBias};
 pub use biased_mf::{BiasedMF, FittedBiasedMF};
 pub use ease::{EASE, FittedEASE};
 pub use error::{RecommendError, Result};
-pub use evaluate::{RankingReport, RatingReport, evaluate, evaluate_ratings};
+pub use evaluate::{RankingReport, RatingReport, evaluate, evaluate_new_items, evaluate_ratings};
 pub use fallback::WithFallback;
 pub use feedback::{Explicit, Feedback, Implicit};
 pub use interactions::Interactions;

@@ -10,9 +10,12 @@ Check whether a model finds the items people went on to choose.
 Split the rows by time, fit on the past, and compare the model's top k for each user with what they
 chose next. The report has recall, NDCG, and how many users were scored and skipped.
 
+New items, which aren't in the training data, have their own function. It compares the model's k best
+new items with the new ones each user went on to choose.
+
 ## Rules
 - An item is relevant if the user chose it in the test data, hadn't before, and it is in the
-  training data.
+  training data. When measuring new items, it isn't.
 - Recall divides by all of a user's relevant items, even when there are more than k.
 - NDCG divides by the best possible list of k.
 - Both are averaged over users, so a busy user counts as much as a quiet one.
