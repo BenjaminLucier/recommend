@@ -8,6 +8,16 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.6](https://github.com/BenjaminLucier/recommend/compare/v0.0.5...v0.0.6) - 2026-12-09
+
+### Added
+
+- add score, rank_borrowed, split_last and hit rate ([#14](https://github.com/BenjaminLucier/recommend/pull/14))
+
+### Other
+
+- share item weights and checks, group models in folders ([#13](https://github.com/BenjaminLucier/recommend/pull/13))
+
 ## [0.0.5](https://github.com/BenjaminLucier/recommend/compare/v0.0.4...v0.0.5) - 2026-12-09
 
 ### Added
