@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use crate::ids::Ids;
+use crate::scored::{Scored, keep_best, named};
 use crate::{Fit, Interactions, Recommend, RecommendError, Recommendation, Result};
 
 /// Recommends items that share users with the ones in the history: people who chose this also
@@ -64,12 +65,7 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for ItemKNN {
         }
 
         let histories: Vec<&[usize]> = data.item_numbers_by_user().collect();
-        let mut users_of = vec![Vec::new(); data.n_items()];
-        for (user, history) in histories.iter().enumerate() {
-            for &item in *history {
-                users_of[item].push(user);
-            }
-        }
+        let users_of = data.users_by_item();
         let n_users: Vec<f64> = users_of.iter().map(|users| as_f64(users.len())).collect();
 
         // How many users each item shares with the current one. Reset after each item by
@@ -136,21 +132,10 @@ impl<I: Clone + Eq + Hash> FittedItemKNN<I> {
         Q: Eq + Hash + ?Sized,
     {
         let neighbors = &self.neighbors[self.items.find(item)?];
-        Some(self.named(&neighbors[..k.min(neighbors.len())]))
-    }
-}
-
-impl<I> FittedItemKNN<I> {
-    /// Numbers back to the caller's ids.
-    fn named(&self, scored: &[Scored]) -> Vec<Recommendation<'_, I>> {
-        let items = self.items.as_slice();
-        scored
-            .iter()
-            .map(|&Scored { item, score }| Recommendation {
-                item: &items[item],
-                score,
-            })
-            .collect()
+        Some(named(
+            &neighbors[..k.min(neighbors.len())],
+            self.items.as_slice(),
+        ))
     }
 }
 
@@ -171,26 +156,8 @@ impl<I: Clone + Eq + Hash> Recommend<I> for FittedItemKNN<I> {
             .map(|(item, score)| Scored { item, score })
             .collect();
         keep_best(&mut best, k);
-        self.named(&best)
+        named(&best, self.items.as_slice())
     }
-}
-
-/// An item, by number, and its score.
-#[derive(Debug, Clone, Copy)]
-struct Scored {
-    item: usize,
-    score: f64,
-}
-
-/// Cuts `scored` down to the `k` best, best first. Ties go to the lower item number.
-fn keep_best(scored: &mut Vec<Scored>, k: usize) {
-    let best_first = |a: &Scored, b: &Scored| b.score.total_cmp(&a.score).then(a.item.cmp(&b.item));
-    // Set the best k apart first, so only those are sorted.
-    if k < scored.len() {
-        scored.select_nth_unstable_by(k, best_first);
-        scored.truncate(k);
-    }
-    scored.sort_unstable_by(best_first);
 }
 
 #[expect(

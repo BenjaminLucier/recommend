@@ -20,6 +20,15 @@ pub enum RecommendError {
         reason: &'static str,
     },
 
+    /// More items than the model is set to take, because its memory grows with their square.
+    #[error("{n_items} items, but `max_items` is {max_items}")]
+    TooManyItems {
+        /// How many items the data has.
+        n_items: usize,
+        /// The most the model takes.
+        max_items: usize,
+    },
+
     /// No user in the test data could be scored, so there is nothing to average.
     #[error("no test user can be scored: none has a history and a new, known item to find")]
     NothingToEvaluate,

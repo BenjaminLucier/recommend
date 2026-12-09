@@ -7,28 +7,49 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use recommend::{
-    Fit, Interactions, ItemKNN, Popularity, RankingReport, Recommend, Recommendation, evaluate,
+    EASE, Fit, Interactions, ItemKNN, Popularity, RankingReport, Recommend, Recommendation,
+    evaluate,
 };
+
+type Data = Interactions<u32, u32>;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [folder, k, n_neighbors] = args.as_slice() else {
-        anyhow::bail!("usage: reference <folder> <k> <n_neighbors>");
+    let [folder, k, model, setting] = args.as_slice() else {
+        anyhow::bail!("usage: reference <folder> <k> <knn|ease> <n_neighbors|l2>");
     };
     let folder = Path::new(folder);
     let k: usize = k.parse()?;
+    let train = Interactions::implicit(read(&folder.join("train.bin"))?);
+    let test = Interactions::implicit(read(&folder.join("test.bin"))?);
 
-    let train = read(&folder.join("train.bin"))?;
-    let test = read(&folder.join("test.bin"))?;
-    let start = Instant::now();
-    let train = Interactions::implicit(train);
-    let load = start.elapsed();
-    let test = Interactions::implicit(test);
+    match model.as_str() {
+        "knn" => {
+            let config = ItemKNN::new().with_n_neighbors(setting.parse()?);
+            let model = run(&config, &train, &test, k, &folder.join("knn.bin"))?;
+            let similar = train.items().iter().map(|item| {
+                let similar = model.similar_items(item, usize::MAX);
+                (*item, similar.expect("the model knows every training item"))
+            });
+            write(&folder.join("similar.bin"), similar)
+        }
+        "ease" => {
+            let config = EASE::new().with_l2(setting.parse()?);
+            run(&config, &train, &test, k, &folder.join("ease.bin"))?;
+            Ok(())
+        }
+        other => anyhow::bail!("unknown model {other}"),
+    }
+}
 
-    let config = ItemKNN::new().with_n_neighbors(n_neighbors.parse()?);
+/// Fits, times and evaluates a model, and writes its recommendations to `path`.
+fn run<C>(config: &C, train: &Data, test: &Data, k: usize, path: &Path) -> Result<C::Fitted>
+where
+    C: Fit<Data, Fitted: Recommend<u32>>,
+{
     let start = Instant::now();
-    let model = config.fit(&train)?;
-    let fit = start.elapsed();
+    let model = config.fit(train)?;
+    let fit = start.elapsed().as_secs_f64();
 
     let histories: Vec<(u32, Vec<u32>)> = test
         .users()
@@ -42,34 +63,21 @@ fn main() -> Result<()> {
         .collect();
     let recommend =
         start.elapsed().as_secs_f64() * 1e6 / f64::from(u32::try_from(histories.len())?);
-
-    let start = Instant::now();
-    let knn = evaluate(&model, &train, &test, k)?;
-    let evaluating = start.elapsed();
-    let popularity = evaluate(&Popularity::new().fit(&train)?, &train, &test, k)?;
-
     let users = histories.iter().map(|(user, _)| *user);
-    write(&folder.join("recommended.bin"), users.zip(recommended))?;
-    let similar = train.items().iter().map(|item| {
-        let similar = model.similar_items(item, usize::MAX);
-        (*item, similar.expect("the model knows every training item"))
-    });
-    write(&folder.join("similar.bin"), similar)?;
+    write(path, users.zip(recommended))?;
 
+    let report = evaluate(&model, train, test, k)?;
+    let popularity = evaluate(&Popularity::new().fit(train)?, train, test, k)?;
     println!(
-        "{{\"n_users\": {}, \"n_items\": {}, \"n_interactions\": {}, \"load_s\": {}, \
-         \"fit_s\": {}, \"recommend_us\": {recommend}, \"evaluate_s\": {}, \"knn\": {}, \
-         \"popularity\": {}}}",
+        "{{\"n_users\": {}, \"n_items\": {}, \"n_interactions\": {}, \"fit_s\": {fit}, \
+         \"recommend_us\": {recommend}, \"report\": {}, \"popularity\": {}}}",
         train.n_users(),
         train.n_items(),
         train.n_interactions(),
-        load.as_secs_f64(),
-        fit.as_secs_f64(),
-        evaluating.as_secs_f64(),
-        json(&knn),
+        json(&report),
         json(&popularity),
     );
-    Ok(())
+    Ok(model)
 }
 
 /// `(user, item)` pairs of little-endian `u32`.
