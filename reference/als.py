@@ -1,4 +1,4 @@
-"""ALS written again in NumPy, to check the crate's. Slow, and the same from start to finish."""
+"""ALS and BiasedMF again in NumPy, to check the crate's. Slow, and the same start to finish."""
 
 import numpy as np
 from scipy.sparse import csr_matrix
@@ -36,3 +36,30 @@ def fit(
     for _ in range(n_iterations):
         items = solve(by_item, solve(histories, items, l2, unobserved), l2, unobserved)
     return items
+
+
+def solve_ratings(ratings: csr_matrix, other: np.ndarray, mean: float, l2: float) -> np.ndarray:
+    """The best bias and factors for each row of `ratings`, given the other side's."""
+    rows = np.zeros((ratings.shape[0], other.shape[1]))
+    for row in np.flatnonzero(np.diff(ratings.indptr)):
+        span = slice(ratings.indptr[row], ratings.indptr[row + 1])
+        own = other[ratings.indices[span]]
+        left = ratings.data[span] - mean - own[:, 0]
+        own = np.column_stack([np.ones(len(own)), own[:, 1:]])
+        penalty = np.full(own.shape[1], l2 * (len(own) + 50))
+        penalty[0] = 5
+        rows[row] = np.linalg.solve(own.T @ own + np.diag(penalty), own.T @ left)
+    return rows
+
+
+def fit_ratings(
+    ratings: csr_matrix, n_factors: int, n_iterations: int, l2: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """The people's and items' biases and factors, from a seed of 0."""
+    by_item = ratings.T.tocsr()
+    mean = ratings.data.mean()
+    start = starting_factors(ratings.shape[1], n_factors, 0)
+    items = np.column_stack([np.zeros(len(start)), start])
+    for _ in range(n_iterations):
+        items = solve_ratings(by_item, solve_ratings(ratings, items, mean, l2), mean, l2)
+    return solve_ratings(ratings, items, mean, l2), items

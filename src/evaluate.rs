@@ -5,7 +5,7 @@ use std::hash::Hash;
 use rayon::prelude::*;
 
 use crate::count::as_f64;
-use crate::{Interactions, Recommend, RecommendError, Result};
+use crate::{Explicit, Interactions, Predict, Recommend, RecommendError, Result};
 
 /// Measures how well a model finds the items people went on to choose.
 ///
@@ -148,5 +148,93 @@ impl fmt::Display for RankingReport {
             f,
             "recall@{k} {recall:.3}, NDCG@{k} {ndcg:.3} ({n_users} users, {n_skipped} skipped)"
         )
+    }
+}
+
+/// Measures how close a model's predicted ratings are to the real ones.
+///
+/// `train` is the data the model was fitted on and `test` is what people rated next. For each user
+/// in `test`, the model gets their ratings from `train` and predicts the ones in `test`. New users
+/// and new items count too.
+///
+/// Compare the result with [`Bias`](crate::Bias)'s. It uses every core, through rayon's global
+/// thread pool.
+///
+/// ```
+/// use recommend::{Bias, Fit, Interactions, evaluate_ratings};
+///
+/// let train = Interactions::explicit([("ana", "dune", 5.0), ("ben", "dune", 3.0)])?;
+/// let test = Interactions::explicit([("cleo", "dune", 5.0)])?;
+///
+/// // Cleo is new, so the model predicts the average, 4.
+/// let model = Bias::new().fit(&train)?;
+/// let report = evaluate_ratings(&model, &train, &test)?;
+/// assert_eq!(report.to_string(), "RMSE 1.000, MAE 1.000 (1 ratings)");
+/// # Ok::<(), recommend::RecommendError>(())
+/// ```
+///
+/// # Errors
+///
+/// `NothingToEvaluate` if `test` is empty.
+pub fn evaluate_ratings<U, I, M>(
+    model: &M,
+    train: &Interactions<U, I, Explicit>,
+    test: &Interactions<U, I, Explicit>,
+) -> Result<RatingReport>
+where
+    U: Clone + Eq + Hash + Sync,
+    I: Clone + Eq + Hash + Sync,
+    M: Predict<I> + Sync + ?Sized,
+{
+    let errors = |user: &U| {
+        let given = train.ratings(user).into_iter().flatten();
+        let given: Vec<(I, f64)> = given.map(|(item, rating)| (item.clone(), rating)).collect();
+        let next = test.ratings(user).into_iter().flatten();
+        let (items, ratings): (Vec<I>, Vec<f64>) =
+            next.map(|(item, rating)| (item.clone(), rating)).unzip();
+        let predicted = model.predict(&given, &items);
+        let errors = predicted.iter().zip(&ratings).map(|(p, r)| p - r);
+        errors.fold((0.0, 0.0), |(squared, absolute), error| {
+            (squared + error * error, absolute + error.abs())
+        })
+    };
+    // Collected in user order before adding up, so the number of cores changes nothing.
+    let errors: Vec<(f64, f64)> = test.users().par_iter().map(errors).collect();
+
+    let n_ratings = test.n_interactions();
+    if n_ratings == 0 {
+        return Err(RecommendError::NothingToEvaluate);
+    }
+    let squared: f64 = errors.iter().map(|(squared, _)| squared).sum();
+    let absolute: f64 = errors.iter().map(|(_, absolute)| absolute).sum();
+    Ok(RatingReport {
+        rmse: (squared / as_f64(n_ratings)).sqrt(),
+        mae: absolute / as_f64(n_ratings),
+        n_ratings,
+    })
+}
+
+/// How far off a model's predicted ratings were, from [`evaluate_ratings`].
+///
+/// Both are averages over ratings, so people who rate a lot count for more.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct RatingReport {
+    /// Root mean squared error: how far off a prediction is, with big misses counting for more.
+    pub rmse: f64,
+    /// Mean absolute error: how far off a prediction is on average.
+    pub mae: f64,
+    /// How many ratings were predicted.
+    pub n_ratings: usize,
+}
+
+impl fmt::Display for RatingReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            rmse,
+            mae,
+            n_ratings,
+        } = self;
+        write!(f, "RMSE {rmse:.3}, MAE {mae:.3} ({n_ratings} ratings)")
     }
 }

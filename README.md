@@ -23,6 +23,12 @@ machine learning on feature data.
 - **`Popularity`**: the baseline to beat, and a fallback for people with no history.
 - **`evaluate`**: recall and NDCG on what people went on to choose.
 
+For ratings:
+
+- **`BiasedMF`** predicts what someone would rate an item: matrix factorisation with biases.
+- **`Bias`**: the baseline to beat, from how good an item is and how generous a person is.
+- **`evaluate_ratings`**: RMSE and MAE.
+
 For production:
 
 - **`rank`** is an iterator over everything a model suggests, best first. Leave out what's sold out
@@ -31,7 +37,7 @@ For production:
   something too.
 - **The `serde` feature** saves fitted models and loads them again.
 
-Models recommend from a history of items, not a user id. New users and today's activity work
+Models work from a history of items or ratings, not a user id. New users and today's activity work
 without fitting again.
 
 ## Example
@@ -57,7 +63,6 @@ fn try_it(events: &[(u64, &'static str)]) -> recommend::Result<()> {
 
 ## Roadmap
 
-- **Explicit feedback:** a bias baseline, matrix factorisation and rating metrics
 - **Hybrid:** models that also use what you know about users and items
 - **Sequential:** what comes next in a session
 

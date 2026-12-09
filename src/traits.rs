@@ -95,6 +95,25 @@ pub trait Recommend<I> {
     }
 }
 
+/// Predicts the ratings someone would give, from the ones they have given.
+///
+/// The person needn't be in the data the model was fitted on, so new users and today's ratings work
+/// without fitting again.
+///
+/// These models don't [`Recommend`]. What people choose to rate at all says more about what they
+/// will choose next than the ratings do. To recommend, fit one of the other models on the items
+/// people rated highly.
+pub trait Predict<I> {
+    /// The rating someone with these ratings would give each of `items`, in the same order.
+    ///
+    /// There is always a prediction, within the range of the ratings the model was fitted on. The
+    /// less is known about the person or the item, the closer it is to the average.
+    ///
+    /// Ratings of items the model doesn't know are ignored, and so are ones that are NaN or
+    /// infinite. If an item is there twice, the later rating counts.
+    fn predict(&self, ratings: &[(I, f64)], items: &[I]) -> Vec<f64>;
+}
+
 /// Recommendations, best first, each found when it is asked for. From [`Recommend::rank`].
 pub type Ranking<'a, I> = Box<dyn Iterator<Item = Recommendation<'a, I>> + 'a>;
 

@@ -1,6 +1,6 @@
 """Downloads a dataset and splits it into data/<name>/train.bin and test.bin.
 
-Each file is (user, item) pairs of little-endian u32, oldest first.
+Each file is (user, item) pairs of little-endian u32, oldest first. The ratings files are RECORDs.
 """
 
 import gzip
@@ -15,6 +15,8 @@ import numpy as np
 import polars as pl
 
 DATA = Path(__file__).parent / "data"
+# A user or item, an item, and a rating or score.
+RECORD = np.dtype([("key", "<u4"), ("item", "<u4"), ("score", "<f8")])
 
 
 @dataclass(frozen=True)
@@ -55,29 +57,33 @@ def download(source: Source) -> Path:
     return path
 
 
-def movielens(name: str, path: Path) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Ratings of 4 and up count as a choice. Each user's last fifth is the test data.
-
-    Most people rate everything in one sitting, so splitting everyone at one moment would leave
-    few users with both a past and a future.
-    """
-    with zipfile.ZipFile(path) as archive:
+def movielens(name: str) -> pl.DataFrame:
+    """Every rating, oldest first."""
+    with zipfile.ZipFile(download(SOURCES[name])) as archive:
         if name == "ml-1m":
             raw = archive.read("ml-1m/ratings.dat").replace(b"::", b",")
             rows = pl.read_csv(raw, has_header=False, new_columns=["user", "item", "rating", "at"])
         else:
             rows = pl.read_csv(archive.read("ml-20m/ratings.csv"))
             rows = rows.rename({"userId": "user", "movieId": "item", "timestamp": "at"})
-    liked = rows.filter(pl.col("rating") >= 4).sort("at", maintain_order=True)
+    return rows.sort("at", maintain_order=True)
+
+
+def split_each_user(rows: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Each user's last fifth is the test data.
+
+    Most people rate everything in one sitting, so splitting everyone at one moment would leave
+    few users with both a past and a future.
+    """
     rank = pl.int_range(pl.len()).over("user")
     in_test = rank >= (pl.len().over("user") * 0.8).ceil()
-    liked = liked.with_columns(in_test=in_test)
-    return liked.filter(~pl.col("in_test")), liked.filter("in_test")
+    rows = rows.with_columns(in_test=in_test)
+    return rows.filter(~pl.col("in_test")), rows.filter("in_test")
 
 
-def gowalla(path: Path) -> tuple[pl.DataFrame, pl.DataFrame]:
+def gowalla() -> tuple[pl.DataFrame, pl.DataFrame]:
     """Check-ins at places. The last tenth, by time, is the test data."""
-    with gzip.open(path) as file:
+    with gzip.open(download(SOURCES["gowalla"])) as file:
         rows = pl.read_csv(
             file.read(),
             separator="\t",
@@ -95,8 +101,11 @@ def prepare(name: str) -> Path:
     if (folder / "test.bin").exists():
         return folder
     folder.mkdir(parents=True, exist_ok=True)
-    path = download(SOURCES[name])
-    train, test = gowalla(path) if name == "gowalla" else movielens(name, path)
+    if name == "gowalla":
+        train, test = gowalla()
+    else:
+        # Ratings of 4 and up count as a choice.
+        train, test = split_each_user(movielens(name).filter(pl.col("rating") >= 4))
     # Number the ids from 0, so they can index matrices.
     both = pl.concat([train.select("user", "item"), test.select("user", "item")])
     pairs = np.column_stack(
@@ -104,4 +113,21 @@ def prepare(name: str) -> Path:
     ).astype("<u4")
     pairs[: len(train)].tofile(folder / "train.bin")
     pairs[len(train) :].tofile(folder / "test.bin")
+    return folder
+
+
+def prepare_ratings(name: str) -> Path:
+    """The folder with ratings-train.bin and ratings-test.bin, made on first use."""
+    folder = DATA / name
+    if (folder / "ratings-test.bin").exists():
+        return folder
+    folder.mkdir(parents=True, exist_ok=True)
+    train, test = split_each_user(movielens(name))
+    both = pl.concat([train, test])
+    records = np.empty(len(both), RECORD)
+    for field, column in (("key", "user"), ("item", "item")):
+        records[field] = np.unique(both[column].to_numpy(), return_inverse=True)[1]
+    records["score"] = both["rating"].to_numpy()
+    records[: len(train)].tofile(folder / "ratings-train.bin")
+    records[len(train) :].tofile(folder / "ratings-test.bin")
     return folder

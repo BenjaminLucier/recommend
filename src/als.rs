@@ -1,17 +1,13 @@
 use std::hash::Hash;
 
-use faer::dyn_stack::{MemBuffer, MemStack};
-use faer::linalg::cholesky::llt::factor::{
-    LltRegularization, cholesky_in_place, cholesky_in_place_scratch,
-};
-use faer::linalg::cholesky::llt::solve::solve_in_place;
 use faer::linalg::matmul::matmul;
-use faer::linalg::matmul::triangular::{BlockStructure, matmul as triangular_matmul};
-use faer::{Accum, ColMut, ColRef, Mat, MatRef, Par, Spec};
+use faer::{Accum, ColMut, ColRef, Mat, MatRef, Par};
 use rayon::prelude::*;
 
 use crate::count::as_f64;
 use crate::ids::Ids;
+use crate::linear::{add_gram, solve};
+use crate::random::starting_factors;
 use crate::scored::positive_ranking;
 use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Result};
 
@@ -171,7 +167,8 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for ALS {
         let items_of: Vec<&[usize]> = data.item_numbers_by_user().collect();
         let users_of = data.users_by_item();
 
-        let start = random(data.n_items() * self.n_factors, self.n_factors, self.seed);
+        let start = starting_factors(self.n_factors, self.seed).map(narrow);
+        let start = start.take(data.n_items() * self.n_factors).collect();
         let mut items = Factors::new(start, self.n_factors, self.penalty);
         for _ in 0..self.n_iterations {
             let updated = items
@@ -187,24 +184,6 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for ALS {
             factors: items,
         })
     }
-}
-
-/// Small random numbers, the same for the same seed on every machine: `SplitMix64`, spread evenly
-/// around 0, and smaller the more factors there are.
-fn random(len: usize, n_factors: usize, seed: u64) -> Vec<f32> {
-    let size = 0.1 / as_f64(n_factors).sqrt();
-    let mut state = seed;
-    let next = || {
-        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut bits = state;
-        bits = (bits ^ (bits >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        bits = (bits ^ (bits >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        bits ^= bits >> 31;
-        // The top 32 bits, as -1 to 1.
-        let unit = f64::from((bits >> 32) as u32) / f64::from(u32::MAX) * 2.0 - 1.0;
-        narrow(unit * size)
-    };
-    std::iter::repeat_with(next).take(len).collect()
 }
 
 /// The factors of every item, or of every user, ready to work out the other side's.
@@ -295,10 +274,10 @@ impl Factors {
     fn solve(&self, chosen: &[usize]) -> Option<Vec<f32>> {
         let n = self.width;
         let mut rows = Vec::with_capacity(chosen.len() * n);
-        let mut solution = vec![0.0; n];
+        let mut right = vec![0.0; n];
         for &row in chosen {
             let row = self.rows[row * n..][..n].iter().copied().map(f64::from);
-            for (sum, value) in solution.iter_mut().zip(row) {
+            for (sum, value) in right.iter_mut().zip(row) {
                 *sum += value;
                 rows.push(value);
             }
@@ -311,19 +290,7 @@ impl Factors {
             matrix[(i, i)] += l2;
         }
 
-        let scratch = cholesky_in_place_scratch::<f64>(n, Par::Seq, Spec::default());
-        let mut memory = MemBuffer::new(scratch);
-        let memory = MemStack::new(&mut memory);
-        cholesky_in_place(
-            matrix.as_mut(),
-            LltRegularization::default(),
-            Par::Seq,
-            memory,
-            Spec::default(),
-        )
-        .ok()?;
-        let right = ColMut::from_slice_mut(&mut solution).as_mat_mut();
-        solve_in_place(matrix.as_ref(), right, Par::Seq, memory);
+        let solution = solve(matrix, right)?;
         let solution: Vec<f32> = solution.into_iter().map(narrow).collect();
         solution.iter().all(|x| x.is_finite()).then_some(solution)
     }
@@ -346,23 +313,6 @@ impl Factors {
         );
         products
     }
-}
-
-/// Adds `weight * rowsᵀ rows` to the lower triangle of `gram`.
-fn add_gram(gram: &mut Mat<f64>, rows: &[f64], weight: f64) {
-    let n_factors = gram.nrows();
-    let rows = MatRef::from_row_major_slice(rows, rows.len() / n_factors, n_factors);
-    triangular_matmul(
-        gram.as_mut(),
-        BlockStructure::TriangularLower,
-        Accum::Add,
-        rows.transpose(),
-        BlockStructure::Rectangular,
-        rows,
-        BlockStructure::Rectangular,
-        weight,
-        Par::Seq,
-    );
 }
 
 #[expect(

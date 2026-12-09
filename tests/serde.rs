@@ -2,8 +2,8 @@
 #![cfg(feature = "serde")]
 
 use recommend::{
-    ALS, EASE, Fit, FittedALS, FittedEASE, FittedItemKNN, Interactions, ItemKNN, Popularity,
-    Recommend,
+    ALS, Bias, BiasedMF, EASE, Fit, FittedALS, FittedBias, FittedBiasedMF, FittedEASE,
+    FittedItemKNN, Interactions, ItemKNN, Popularity, Predict, Recommend,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -45,6 +45,32 @@ fn every_model_recommends_the_same_after_loading() {
 }
 
 #[track_caller]
+fn assert_predictions_come_back<M>(model: &M)
+where
+    M: Predict<String> + Serialize + DeserializeOwned,
+{
+    let saved = serde_json::to_string(model).unwrap();
+    let loaded: M = serde_json::from_str(&saved).unwrap();
+    let items = ["a", "b", "z"].map(str::to_owned);
+    for ratings in [vec![], vec![("a".to_owned(), 5.0)]] {
+        let pairs = loaded.predict(&ratings, &items).into_iter();
+        for (loaded, saved) in pairs.zip(model.predict(&ratings, &items)) {
+            // JSON can lose the last digit of an f64.
+            assert!((loaded - saved).abs() < 1e-12, "{loaded} != {saved}");
+        }
+    }
+}
+
+#[test]
+fn ratings_models_predict_the_same_after_loading() {
+    let ratings = [(1, "a", 5.0), (1, "b", 3.0), (2, "a", 4.0), (3, "b", 1.0)];
+    let ratings = ratings.map(|(user, item, rating)| (user, item.to_owned(), rating));
+    let data = Interactions::explicit(ratings).unwrap();
+    assert_predictions_come_back(&Bias::new().fit(&data).unwrap());
+    assert_predictions_come_back(&BiasedMF::new().with_n_factors(2).fit(&data).unwrap());
+}
+
+#[track_caller]
 fn assert_refused<M: DeserializeOwned>(saved: Value, reason: &str) {
     let error = serde_json::from_value::<M>(saved).err().unwrap();
     assert!(error.to_string().contains(reason), "{error}");
@@ -72,4 +98,10 @@ fn a_model_that_does_not_fit_together_is_refused() {
     assert_refused::<FittedALS<char>>(als(2, json!([1.0])), reason);
     let reason = "the factors don't match the items";
     assert_refused::<FittedALS<char>>(als(1, json!([1.0, 1.0])), reason);
+    let scale = json!({"mean": 3.0, "lowest": 1.0, "highest": 5.0});
+    let bias = json!({"items": ["a"], "biases": [], "scale": scale, "l2": 1.0});
+    assert_refused::<FittedBias<char>>(bias, "the biases don't match the items");
+    let side = json!({"width": 2, "rows": [1.0]});
+    let mf = json!({"items": ["a"], "side": side, "scale": scale, "l2": 1.0});
+    assert_refused::<FittedBiasedMF<char>>(mf, "the factors don't match the items");
 }

@@ -1,5 +1,5 @@
 ---
-code: [src/ids.rs, src/popularity.rs, src/item_knn.rs, src/ease.rs, src/als.rs, src/fallback.rs]
+code: [src/ids.rs, src/popularity.rs, src/item_knn.rs, src/ease.rs, src/als.rs, src/bias.rs, src/biased_mf.rs, src/fallback.rs]
 tests: [tests/serde.rs]
 ---
 # Saving
@@ -11,7 +11,7 @@ With the `serde` feature on, every fitted model can be written in any format ser
 crate does no file handling itself.
 
 ## Rules
-- A loaded model recommends the same as the one that was saved.
+- A loaded model gives the same results as the one that was saved.
 - A saved model whose parts don't match is refused when loading, not when recommending.
 - While the crate is `0.0.x`, a model is only meant to be loaded by the version that saved it.
 
