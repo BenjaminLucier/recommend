@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.5](https://github.com/BenjaminLucier/recommend/compare/v0.0.4...v0.0.5) - 2026-12-09
+
+### Added
+
+- add NextItem and evaluate_next ([#11](https://github.com/BenjaminLucier/recommend/pull/11))
+
 ## [0.0.4](https://github.com/BenjaminLucier/recommend/compare/v0.0.3...v0.0.4) - 2026-12-09
 
 ### Added
