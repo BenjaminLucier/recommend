@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.4](https://github.com/BenjaminLucier/recommend/compare/v0.0.3...v0.0.4) - 2026-12-09
+
+### Added
+
+- add new items to ALS from their tags ([#9](https://github.com/BenjaminLucier/recommend/pull/9))
+
 ## [0.0.3](https://github.com/BenjaminLucier/recommend/compare/v0.0.2...v0.0.3) - 2026-12-09
 
 ### Added
