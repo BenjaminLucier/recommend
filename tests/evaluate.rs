@@ -1,14 +1,14 @@
 //! What recall and NDCG come to, and who counts.
 
-use recommend::{Interactions, Recommend, RecommendError, Recommendation, evaluate};
+use recommend::{Interactions, Ranking, Recommend, RecommendError, Recommendation, evaluate};
 
 /// Recommends these items in this order, whatever the history.
 struct Fixed(&'static [char]);
 
 impl Recommend<char> for Fixed {
-    fn recommend(&self, _history: &[char], _k: usize) -> Vec<Recommendation<'_, char>> {
+    fn rank<'a>(&'a self, _history: &[char]) -> Ranking<'a, char> {
         let recommendation = |item| Recommendation { item, score: 1.0 };
-        self.0.iter().map(recommendation).collect()
+        Box::new(self.0.iter().map(recommendation))
     }
 }
 

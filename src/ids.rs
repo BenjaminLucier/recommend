@@ -44,3 +44,26 @@ impl<T> Ids<T> {
         &self.ids
     }
 }
+
+/// Saved as the list of ids. The numbers follow from it.
+#[cfg(feature = "serde")]
+impl<T: serde::Serialize> serde::Serialize for Ids<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.ids.serialize(serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, T> serde::Deserialize<'de> for Ids<T>
+where
+    T: serde::Deserialize<'de> + Clone + Eq + Hash,
+{
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let ids = Vec::<T>::deserialize(deserializer)?;
+        let numbers: HashMap<T, usize> = ids.iter().cloned().zip(0..).collect();
+        if numbers.len() != ids.len() {
+            return Err(serde::de::Error::custom("an id appears twice"));
+        }
+        Ok(Self { ids, numbers })
+    }
+}

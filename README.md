@@ -22,6 +22,14 @@ machine learning on feature data.
 - **`Popularity`**: the baseline to beat, and a fallback for people with no history.
 - **`evaluate`**: recall and NDCG on what people went on to choose.
 
+For production:
+
+- **`rank`** is an iterator over everything a model suggests, best first. Leave out what's sold out
+  with a plain `filter`: `model.rank(&history).filter(|r| in_stock.contains(r.item)).take(10)`.
+- **`with_fallback`** carries on with another model when the first has no more, so newcomers get
+  something too.
+- **The `serde` feature** saves fitted models and loads them again.
+
 Models recommend from a history of items, not a user id. New users and today's activity work
 without fitting again.
 

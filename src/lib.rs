@@ -35,10 +35,21 @@
 //! assert_eq!(evaluate(&baseline, &train, &test, 1)?.recall, 0.5);
 //! # Ok::<(), recommend::RecommendError>(())
 //! ```
+//!
+//! # In production
+//!
+//! - [`rank`](Recommend::rank) is an iterator over everything a model suggests, best first. Use
+//!   `filter` on it to leave out items, such as ones out of stock.
+//! - [`with_fallback`](Recommend::with_fallback) carries on with another model when the first has no
+//!   more, so newcomers get something too.
+//! - The `serde` feature saves fitted models and loads them again, in any format serde supports.
+//!   Use a binary one for [`EASE`], whose weights are large. While this crate is `0.0.x`, load a
+//!   model with the version that saved it.
 
 mod ease;
 mod error;
 mod evaluate;
+mod fallback;
 mod feedback;
 mod ids;
 mod interactions;
@@ -50,11 +61,12 @@ mod traits;
 pub use ease::{EASE, FittedEASE};
 pub use error::{RecommendError, Result};
 pub use evaluate::{RankingReport, evaluate};
+pub use fallback::WithFallback;
 pub use feedback::{Explicit, Feedback, Implicit};
 pub use interactions::Interactions;
 pub use item_knn::{FittedItemKNN, ItemKNN};
 pub use popularity::{FittedPopularity, Popularity};
-pub use traits::{Fit, Recommend, Recommendation};
+pub use traits::{Fit, Ranking, Recommend, Recommendation};
 
 /// Compiles the README's example.
 #[cfg(doctest)]
