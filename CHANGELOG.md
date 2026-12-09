@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.7](https://github.com/BenjaminLucier/recommend/compare/v0.0.6...v0.0.7) - 2026-12-09
+
+### Added
+
+- add weights to implicit interactions and use them in ALS ([#16](https://github.com/BenjaminLucier/recommend/pull/16))
+
 ## [0.0.6](https://github.com/BenjaminLucier/recommend/compare/v0.0.5...v0.0.6) - 2026-12-09
 
 ### Added
