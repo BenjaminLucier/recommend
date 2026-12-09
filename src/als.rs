@@ -9,6 +9,7 @@ use crate::ids::Ids;
 use crate::linear::{add_gram, solve};
 use crate::random::starting_factors;
 use crate::scored::positive_ranking;
+use crate::tags::{gather, guess_factors};
 use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Result};
 
 /// Learns a short list of numbers, called factors, for every user and item, so that people's
@@ -358,6 +359,100 @@ impl<I> TryFrom<SavedALS<I>> for FittedALS<I> {
         Ok(Self {
             items: saved.items,
             factors: saved.factors,
+        })
+    }
+}
+
+impl<I: Clone + Eq + Hash> FittedALS<I> {
+    /// Adds items nobody has chosen yet, from tags such as a film's genres and director.
+    ///
+    /// Give the tags of your whole catalogue. The items the model knows teach it what each tag says
+    /// about taste, and the rest are added. They are then recommended like any other, and count in
+    /// histories. There is no need to fit again.
+    ///
+    /// ```
+    /// use recommend::{ALS, Fit, Interactions, Recommend};
+    ///
+    /// let plays = Interactions::implicit([
+    ///     ("ana", "alien"),
+    ///     ("ana", "dune"),
+    ///     ("ben", "alien"),
+    ///     ("ben", "dune"),
+    ///     ("cleo", "heat"),
+    ///     ("cleo", "ronin"),
+    /// ]);
+    /// let model = ALS::new().with_n_factors(2).fit(&plays)?;
+    ///
+    /// let model = model.with_new_items([
+    ///     ("alien", vec!["sci-fi", "horror"]),
+    ///     ("dune", vec!["sci-fi"]),
+    ///     ("heat", vec!["crime"]),
+    ///     ("ronin", vec!["crime"]),
+    ///     ("arrival", vec!["sci-fi"]), // Nobody has played it yet.
+    /// ])?;
+    /// let for_you = model.recommend(&["alien", "dune"], 1);
+    /// assert_eq!(for_you[0].item, &"arrival");
+    /// # Ok::<(), recommend::RecommendError>(())
+    /// ```
+    ///
+    /// New items seldom reach the top of a list, because little is known about them. To make sure
+    /// people see some, give them a place of their own: `model.rank(&history)` with a `filter` that
+    /// keeps the new ones. [`evaluate_new_items`](crate::evaluate_new_items) measures that list.
+    ///
+    /// The more the tags say, the better. Genres alone are a weak guide.
+    ///
+    /// - A new item is only added if it shares a tag with an item the model knows.
+    /// - An item given twice gets both lots of tags, and repeated tags count once.
+    /// - Later calls treat added items as known. To update their tags, start from the model as it
+    ///   was fitted.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidParameter` if no item the model knows has a tag.
+    pub fn with_new_items<T, S>(self, tags: impl IntoIterator<Item = (I, S)>) -> Result<Self>
+    where
+        T: Clone + Eq + Hash,
+        S: IntoIterator<Item = T>,
+    {
+        let Self { mut items, factors } = self;
+        let (tagged, tags) = gather(tags);
+
+        let width = factors.width;
+        let mut tag_ids = Ids::new();
+        let mut known = Vec::new();
+        let mut known_factors = Vec::new();
+        for (item, tags) in tagged.as_slice().iter().zip(&tags) {
+            if let Some(number) = items.find(item) {
+                for tag in tags {
+                    tag_ids.number(tag.clone());
+                }
+                known.push(tag_ids.find_all(tags));
+                let row = &factors.rows[number * width..][..width];
+                known_factors.extend(row.iter().copied().map(f64::from));
+            }
+        }
+        let n_tags = tag_ids.as_slice().len();
+        if n_tags == 0 {
+            return Err(RecommendError::InvalidParameter {
+                name: "tags",
+                reason: "must include tags for items the model knows",
+            });
+        }
+
+        let mut new = Vec::new();
+        for (item, tags) in tagged.as_slice().iter().zip(&tags) {
+            let tags = tag_ids.find_all(tags);
+            if items.find(item).is_none() && !tags.is_empty() {
+                items.number(item.clone());
+                new.push(tags);
+            }
+        }
+        let mut rows = factors.rows;
+        let guesses = guess_factors(&known, &known_factors, width, n_tags, &new);
+        rows.extend(guesses.into_iter().map(narrow));
+        Ok(Self {
+            items,
+            factors: Factors::new(rows, width, factors.penalty),
         })
     }
 }

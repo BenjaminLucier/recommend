@@ -63,3 +63,10 @@ def fit_ratings(
     for _ in range(n_iterations):
         items = solve_ratings(by_item, solve_ratings(ratings, items, mean, l2), mean, l2)
     return solve_ratings(ratings, items, mean, l2), items
+
+
+def guess_factors(known: np.ndarray, factors: np.ndarray, new: np.ndarray) -> np.ndarray:
+    """New items' factors from their tags. `known` and `new` have a row per item, 1 for each tag."""
+    known, new = (np.column_stack([tags, np.ones(len(tags))]) for tags in (known, new))
+    gram = known.T @ known + 10 * np.eye(known.shape[1])
+    return new @ np.linalg.solve(gram, known.T @ factors)

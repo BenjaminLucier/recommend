@@ -5,7 +5,7 @@ use std::hash::Hash;
 use rayon::prelude::*;
 
 use crate::count::as_f64;
-use crate::{Explicit, Interactions, Predict, Recommend, RecommendError, Result};
+use crate::{Explicit, Interactions, Predict, Recommend, RecommendError, Recommendation, Result};
 
 /// Measures how well a model finds the items people went on to choose.
 ///
@@ -46,6 +46,9 @@ use crate::{Explicit, Interactions, Predict, Recommend, RecommendError, Result};
 /// `train` is never relevant, because no model fitted on `train` could recommend it. So the scores
 /// say nothing about new users or new items.
 ///
+/// If a model can add new items, evaluate it before it does: each one it recommends here is a miss.
+/// Use [`evaluate_new_items`] for those.
+///
 /// # Errors
 ///
 /// `InvalidParameter` if `k` is 0, and `NothingToEvaluate` if every user is skipped.
@@ -60,24 +63,98 @@ where
     I: Clone + Eq + Hash + Sync,
     M: Recommend<I> + Sync + ?Sized,
 {
+    let known: HashSet<&I> = train.items().iter().collect();
+    let can_count = |item: &I| known.contains(item);
+    score_lists(train, test, k, can_count, |history| {
+        model.recommend(history, k)
+    })
+}
+
+/// Measures how well a model recommends new items: the ones in `test` that aren't in `train`.
+///
+/// Like [`evaluate`], but only new items count. The model ranks everything it knows, and its `k`
+/// best new items are compared with the new ones each user went on to choose.
+///
+/// The model needs to know the new items, as after
+/// [`FittedALS::with_new_items`](crate::FittedALS::with_new_items). Give it every item that was
+/// new, not only the ones people chose, or the scores come out too high.
+///
+/// ```
+/// use recommend::{ALS, Fit, Interactions, evaluate_new_items};
+///
+/// let train = Interactions::implicit([
+///     ("ana", "alien"),
+///     ("ana", "dune"),
+///     ("ben", "dune"),
+///     ("ben", "alien"),
+///     ("cleo", "heat"),
+/// ]);
+/// let test = Interactions::implicit([("ana", "arrival")]);
+///
+/// let model = ALS::new().with_n_factors(2).fit(&train)?.with_new_items([
+///     ("alien", ["sci-fi"]),
+///     ("dune", ["sci-fi"]),
+///     ("heat", ["crime"]),
+///     ("arrival", ["sci-fi"]),
+///     ("sicario", ["crime"]),
+/// ])?;
+/// assert_eq!(evaluate_new_items(&model, &train, &test, 1)?.recall, 1.0);
+/// # Ok::<(), recommend::RecommendError>(())
+/// ```
+///
+/// Users with no history in `train`, or who chose no new items, are skipped.
+///
+/// # Errors
+///
+/// `InvalidParameter` if `k` is 0, and `NothingToEvaluate` if every user is skipped.
+pub fn evaluate_new_items<U, I, M>(
+    model: &M,
+    train: &Interactions<U, I>,
+    test: &Interactions<U, I>,
+    k: usize,
+) -> Result<RankingReport>
+where
+    U: Clone + Eq + Hash + Sync,
+    I: Clone + Eq + Hash + Sync,
+    M: Recommend<I> + Sync + ?Sized,
+{
+    let known: HashSet<&I> = train.items().iter().collect();
+    let can_count = |item: &I| !known.contains(item);
+    score_lists(train, test, k, can_count, |history| {
+        let ranking = model.rank(history);
+        ranking.filter(|r| can_count(r.item)).take(k).collect()
+    })
+}
+
+/// Compares each user's list with the items they went on to choose, out of those that can count.
+fn score_lists<'a, U, I>(
+    train: &Interactions<U, I>,
+    test: &Interactions<U, I>,
+    k: usize,
+    can_count: impl Fn(&I) -> bool + Sync,
+    list: impl Fn(&[I]) -> Vec<Recommendation<'a, I>> + Sync,
+) -> Result<RankingReport>
+where
+    U: Clone + Eq + Hash + Sync,
+    I: Clone + Eq + Hash + Sync + 'a,
+{
     if k == 0 {
         return Err(RecommendError::InvalidParameter {
             name: "k",
             reason: "must be at least 1",
         });
     }
-    let known: HashSet<&I> = train.items().iter().collect();
     let score = |user: &U| {
         let history: Vec<I> = train.history(user).into_iter().flatten().cloned().collect();
         let mut relevant: HashSet<&I> = test.history(user).into_iter().flatten().collect();
-        relevant.retain(|item| known.contains(item) && !history.contains(item));
+        relevant.retain(|item| can_count(item) && !history.contains(item));
         if history.is_empty() || relevant.is_empty() {
             return None;
         }
 
         let n_relevant = relevant.len();
         let mut gain = 0.0;
-        for (rank, recommendation) in model.recommend(&history, k).iter().take(k).enumerate() {
+        for (rank, recommendation) in list(&history).iter().take(k).enumerate() {
             // Removing it means an item recommended twice is only found once.
             if relevant.remove(recommendation.item) {
                 gain += discount(rank);

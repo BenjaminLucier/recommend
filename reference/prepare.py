@@ -131,3 +131,46 @@ def prepare_ratings(name: str) -> Path:
     records[: len(train)].tofile(folder / "ratings-train.bin")
     records[len(train) :].tofile(folder / "ratings-test.bin")
     return folder
+
+
+def prepare_new_items(name: str) -> tuple[Path, list[str]]:
+    """The folder with every choice of known films in new-train.bin and of new ones in new-test.bin,
+    and the sets of tags there: (film, tag) pairs, in tags-{set}.bin.
+
+    A random tenth of the films are new. Nobody's choice of them is in the training data.
+    """
+    folder = DATA / name
+    sets = ["genres"] if name == "ml-1m" else ["genres", "genome"]
+    if (folder / f"tags-{sets[-1]}.bin").exists():
+        return folder, sets
+    folder.mkdir(parents=True, exist_ok=True)
+    liked = movielens(name).filter(pl.col("rating") >= 4)
+    films, items = np.unique(liked["item"].to_numpy(), return_inverse=True)
+    users = np.unique(liked["user"].to_numpy(), return_inverse=True)[1]
+    pairs = np.column_stack([users, items]).astype("<u4")
+    new = (np.random.default_rng(0).random(len(films)) < 0.1)[items]
+    pairs[~new].tofile(folder / "new-train.bin")
+    pairs[new].tofile(folder / "new-test.bin")
+
+    with zipfile.ZipFile(download(SOURCES[name])) as archive:
+        if name == "ml-1m":
+            lines = archive.read("ml-1m/movies.dat").decode("latin-1").splitlines()
+            rows = [line.split("::") for line in lines]
+            movies = pl.DataFrame(rows, schema=["item", "title", "genres"], orient="row")
+            movies = movies.with_columns(pl.col("item").cast(pl.Int64))
+        else:
+            movies = pl.read_csv(archive.read("ml-20m/movies.csv")).rename({"movieId": "item"})
+            genome = pl.read_csv(archive.read("ml-20m/genome-scores.csv"))
+            genome = genome.filter(pl.col("relevance") > 0.5)
+            genome = genome.select(item="movieId", tag=pl.col("tagId").cast(pl.String))
+    genres = movies.select("item", tag=pl.col("genres").str.split("|")).explode("tag")
+    decade = pl.col("title").str.extract(r"\((\d{3})\d\)\s*$") + "0s"
+    tags = pl.concat([genres, movies.select("item", tag=decade).drop_nulls()])
+    for kind in sets:
+        if kind == "genome":
+            tags = pl.concat([tags, genome])
+        known = tags.filter(pl.col("item").is_in(films.tolist()))
+        numbers = np.unique(known["tag"].to_numpy(), return_inverse=True)[1]
+        items = np.searchsorted(films, known["item"].to_numpy())
+        np.column_stack([items, numbers]).astype("<u4").tofile(folder / f"tags-{kind}.bin")
+    return folder, sets

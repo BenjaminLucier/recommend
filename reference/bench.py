@@ -13,7 +13,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 
 import als
-from prepare import RECORD, SOURCES, prepare, prepare_ratings
+from prepare import RECORD, SOURCES, prepare, prepare_new_items, prepare_ratings
 
 HERE = Path(__file__).parent
 K = 10
@@ -218,6 +218,65 @@ def bench(name: str) -> None:
         raise SystemExit(f"{name}: results differ")
 
 
+def bench_new_items(name: str) -> None:
+    folder, sets = prepare_new_items(name)
+    train, test = (
+        np.fromfile(folder / f"new-{part}.bin", "<u4").reshape(-1, 2) for part in ("train", "test")
+    )
+    n_users, n_items = (int(n) + 1 for n in np.maximum(train.max(axis=0), test.max(axis=0)))
+    # Users who only chose new films have no history to recommend from.
+    scored = test[np.isin(test[:, 0], train[:, 0])]
+    relevant = csr_matrix((np.ones(len(scored)), scored.T), shape=(n_users, n_items))
+    users = np.unique(scored[:, 0])
+
+    # The best list that is the same for everyone. Nobody could know it in advance.
+    popular = np.argsort(-np.bincount(test[:, 1], minlength=n_items), kind="stable")[:K]
+    everyone = np.repeat(users, K), np.tile(popular, len(users)), np.tile(np.arange(K), len(users))
+    results = [("the most chosen, which nobody could know yet", metrics(*everyone, relevant), None)]
+    gaps = []
+    for kind in sets:
+        ours = run(HERE / "rust/target/release/reference", folder, str(K), "new", kind)
+        report = ours["report"]
+        results.append((f"`ALS`, {kind}", (report["recall"], report["ndcg"]), ours["add_s"]))
+        recommended = np.fromfile(folder / "new.bin", RECORD)
+        keys = recommended["key"]
+        starts = np.flatnonzero(np.diff(keys, prepend=-1))
+        ranks = np.arange(len(keys)) - np.repeat(starts, np.diff(starts, append=len(keys)))
+        recall, ndcg = metrics(keys, recommended["item"], ranks, relevant)
+        # Metrics must be 1e5 times closer than scores, which are rounded to f32.
+        gaps += [abs(recall - report["recall"]) * 1e5, abs(ndcg - report["ndcg"]) * 1e5]
+        if name in ALS_CHECKED:
+            expected = expected_new_scores(train, folder / f"tags-{kind}.bin", n_users, n_items)
+            scores = top(keys, recommended["score"], n_users, K)
+            gaps.append(np.abs(scores[users] - expected[users]).max())
+
+    new = len(np.unique(test[:, 1]))
+    print(f"\n{name}, {new:,} new films; largest difference {max(gaps):.1e}\n")
+    print("| new films by | recall | NDCG | add |")
+    print("| --- | --- | --- | --- |")
+    for label, (recall, ndcg), add in results:
+        print(f"| {label} | {recall:.4f} | {ndcg:.4f} | {'' if add is None else f'{add:.2f} s'} |")
+    if max(gaps) > 1e-4:
+        raise SystemExit(f"{name}: new items differ")
+
+
+def expected_new_scores(train: np.ndarray, path: Path, n_users: int, n_items: int) -> np.ndarray:
+    """Each user's K best scores for new items, fitted in NumPy."""
+    _, first = np.unique(train[:, 1], return_index=True)
+    # The crate numbers items as they first appear, which decides where their factors start.
+    known = train[np.sort(first), 1]
+    pairs = np.fromfile(path, "<u4").reshape(-1, 2)
+    tags = np.zeros((n_items, int(pairs[:, 1].max()) + 1))
+    tags[pairs[:, 0], pairs[:, 1]] = 1
+    histories = csr_matrix((np.ones(len(train)), train.T), shape=(n_users, n_items))[:, known]
+    factors = als.fit(histories, N_FACTORS, N_ITERATIONS, ALS_L2, UNOBSERVED_WEIGHT)
+    new = np.setdiff1d(np.arange(n_items), known)
+    guesses = als.guess_factors(tags[known], factors, tags[new])
+    histories.resize(n_users, n_items)
+    people = als.solve(histories, np.vstack([factors, guesses]), ALS_L2, UNOBSERVED_WEIGHT)
+    return np.maximum(-np.sort(-(people @ guesses.T), axis=1)[:, :K], 0)
+
+
 def bench_ratings(name: str) -> None:
     folder = prepare_ratings(name)
     ours = run(HERE / "rust/target/release/reference", folder, str(K), "ratings", "default")
@@ -267,6 +326,7 @@ def main() -> None:
     for name in names:
         bench(name)
         if name != "gowalla":
+            bench_new_items(name)
             bench_ratings(name)
 
 

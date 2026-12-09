@@ -109,3 +109,73 @@ fn bad_settings_and_empty_data_are_refused() {
         Err(RecommendError::EmptyInput)
     ));
 }
+
+/// What `a`, `b` and `c` are, and two new items like them.
+fn tags() -> Vec<(char, Vec<&'static str>)> {
+    vec![
+        ('a', vec!["x", "y"]),
+        ('b', vec!["x"]),
+        ('c', vec!["y"]),
+        ('d', vec!["x"]),
+        ('e', vec!["y"]),
+    ]
+}
+
+#[test]
+fn new_items_match_numpy() {
+    // From `reference/als.py`.
+    let model = fitted().with_new_items(tags()).unwrap();
+    let for_a = [
+        ('b', 0.260_117),
+        ('d', 0.090_484),
+        ('e', 0.068_940),
+        ('c', 0.023_133),
+    ];
+    assert_ranked(&model.recommend(&['a'], 10), &for_a);
+    // A new item counts in a history too.
+    let for_d = [
+        ('a', 0.149_934),
+        ('b', 0.136_768),
+        ('c', 0.088_515),
+        ('e', 0.038_121),
+    ];
+    assert_ranked(&model.recommend(&['d'], 10), &for_d);
+}
+
+#[test]
+fn new_items_need_a_tag_the_model_has_learned() {
+    let mut more = tags();
+    more.extend([('f', vec![]), ('g', vec!["z"])]);
+    let model = fitted().with_new_items(more).unwrap();
+    let expected = fitted().with_new_items(tags()).unwrap();
+    assert_eq!(model.recommend(&['a'], 10), expected.recommend(&['a'], 10));
+    assert_ranked(&model.recommend(&['f', 'g'], 10), &[]);
+
+    for useless in [vec![], vec![('a', vec![])], vec![('d', vec!["x"])]] {
+        let result = fitted().with_new_items(useless);
+        let refused = matches!(
+            result,
+            Err(RecommendError::InvalidParameter { name: "tags", .. })
+        );
+        assert!(refused, "{result:?}");
+    }
+}
+
+#[test]
+fn tags_can_come_one_by_one_and_repeats_count_once() {
+    let one_by_one = [
+        ('a', ["x"]),
+        ('b', ["x"]),
+        ('c', ["y"]),
+        ('d', ["x"]),
+        ('e', ["y"]),
+        ('d', ["x"]),
+        ('a', ["y"]),
+        ('a', ["x"]),
+    ];
+    let model = fitted().with_new_items(one_by_one).unwrap();
+    let expected = fitted().with_new_items(tags()).unwrap();
+    let expected = expected.recommend(&['a'], 10);
+    let expected: Vec<(char, f64)> = expected.iter().map(|r| (*r.item, r.score)).collect();
+    assert_ranked(&model.recommend(&['a'], 10), &expected);
+}

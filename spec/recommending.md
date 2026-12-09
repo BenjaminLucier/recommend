@@ -1,5 +1,5 @@
 ---
-code: [src/traits.rs, src/popularity.rs, src/item_knn.rs, src/ease.rs, src/als.rs, src/fallback.rs, src/scored.rs]
+code: [src/traits.rs, src/popularity.rs, src/item_knn.rs, src/ease.rs, src/als.rs, src/tags.rs, src/fallback.rs, src/scored.rs]
 tests: [tests/popularity.rs, tests/item_knn.rs, tests/ease.rs, tests/als.rs, tests/production.rs]
 ---
 # Recommending
@@ -24,6 +24,10 @@ the weights from the items in the history. It is for catalogues of up to tens of
 works out factors for the history and scores every item against them. It is for catalogues too big
 for `EASE`.
 
+A fitted `ALS` can add new items, which nobody has chosen yet, from tags such as genres. It learns
+from the items it knows what each tag says about taste, and guesses the new items' factors. There is
+no need to fit again.
+
 A model can also give its whole ranking as an iterator, best first, for callers to filter or page
 through. A fallback model carries on when the first has no more.
 
@@ -42,11 +46,22 @@ through. A fallback model carries on when the first has no more.
 - `ItemKNN`, `EASE` and `ALS` have nothing for an empty history.
 - `EASE` and `ALS` only recommend items with a score above 0.
 - `EASE` refuses more than 20,000 items unless told otherwise.
+- A new item is only added if it shares a tag with an item the model knows. Once added it is like
+  any other, and counts in histories.
+- An item tagged twice gets both lots of tags, and repeated tags count once.
+- Adding new items is refused if no item the model knows has a tag.
 - `ALS` gives the same model for the same data, settings and seed, however many cores there are.
 
 ## Not obvious
 `ALS`'s defaults suit big catalogues. On small ones they do worse than tuned settings, but `EASE` is
 the better choice there anyway.
+
+Tags are only used for new items. Pulling every item's factors towards its tags while fitting was
+tried on MovieLens 1M: it barely helped, and often made rare films worse.
+
+New items seldom reach the top of a list, so give them a place of their own by filtering the
+ranking. Counting popular items for more when learning tags moves new ones up, but made the list
+less accurate with genres.
 
 There is no filter setting. The ranking is lazy, so filtering it costs little more than asking for a
 list, and callers already know how iterators work.

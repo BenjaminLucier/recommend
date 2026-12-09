@@ -1,6 +1,8 @@
 //! What recall and NDCG come to, and who counts.
 
-use recommend::{Interactions, Ranking, Recommend, RecommendError, Recommendation, evaluate};
+use recommend::{
+    Interactions, Ranking, Recommend, RecommendError, Recommendation, evaluate, evaluate_new_items,
+};
 
 /// Recommends these items in this order, whatever the history.
 struct Fixed(&'static [char]);
@@ -78,6 +80,23 @@ fn nothing_to_score_and_k_of_zero_are_errors() {
     let result = evaluate(&Fixed(&['b']), &train(), &test, 1);
     assert!(matches!(result, Err(RecommendError::NothingToEvaluate)));
     let result = evaluate(&Fixed(&['b']), &train(), &test, 0);
+    assert!(matches!(
+        result,
+        Err(RecommendError::InvalidParameter { name: "k", .. })
+    ));
+}
+
+#[test]
+fn only_new_items_count_when_measuring_them() {
+    // 1 chose a known item and two new ones, 2 only a known one, and 7 has no history.
+    let test = Interactions::implicit([(1, 'b'), (1, 'y'), (1, 'z'), (2, 'b'), (7, 'z')]);
+    let model = Fixed(&['b', 'x', 'c', 'z', 'y']);
+    let report = evaluate_new_items(&model, &train(), &test, 2).unwrap();
+    assert_eq!((report.n_users, report.n_skipped), (1, 2));
+    // Its two best new items are x and z.
+    assert_close(report.recall, 0.5);
+
+    let result = evaluate_new_items(&model, &train(), &test, 0);
     assert!(matches!(
         result,
         Err(RecommendError::InvalidParameter { name: "k", .. })
