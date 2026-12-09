@@ -1,6 +1,6 @@
 ---
-code: [src/traits.rs, src/popularity.rs, src/item_knn.rs, src/ease.rs, src/als.rs, src/tags.rs, src/fallback.rs, src/scored.rs]
-tests: [tests/popularity.rs, tests/item_knn.rs, tests/ease.rs, tests/als.rs, tests/production.rs]
+code: [src/traits.rs, src/popularity.rs, src/item_knn.rs, src/ease.rs, src/next_item.rs, src/als.rs, src/tags.rs, src/fallback.rs, src/scored.rs]
+tests: [tests/popularity.rs, tests/item_knn.rs, tests/ease.rs, tests/next_item.rs, tests/als.rs, tests/production.rs]
 ---
 # Recommending
 
@@ -19,6 +19,10 @@ the items in the history.
 
 `EASE` learns a weight from every item to every other, all together. An item's score is the sum of
 the weights from the items in the history. It is for catalogues of up to tens of thousands of items.
+
+`NextItem` uses the order of the history. Every step of every history in the data is an example: the
+items just before it, the most recent counting most, and the item chosen. It learns weights from
+each item to every other that predict the chosen item best. It has the same size limit as `EASE`.
 
 `ALS` learns a short list of factors for every user and item, and keeps the items'. To recommend, it
 works out factors for the history and scores every item against them. It is for catalogues too big
@@ -43,9 +47,11 @@ through. A fallback model carries on when the first has no more.
 - A model for implicit feedback can't be fitted on ratings: it doesn't compile.
 - `ItemKNN` keeps each item's 20 nearest neighbours unless told otherwise. An item is never its own
   neighbour.
-- `ItemKNN`, `EASE` and `ALS` have nothing for an empty history.
-- `EASE` and `ALS` only recommend items with a score above 0.
-- `EASE` refuses more than 20,000 items unless told otherwise.
+- `ItemKNN`, `EASE`, `NextItem` and `ALS` have nothing for an empty history.
+- `EASE`, `NextItem` and `ALS` only recommend items with a score above 0.
+- `NextItem` only uses the last `5 * decay` items of a history, and a repeated item counts where
+  it last appears.
+- `EASE` and `NextItem` refuse more than 20,000 items unless told otherwise.
 - A new item is only added if it shares a tag with an item the model knows. Once added it is like
   any other, and counts in histories.
 - An item tagged twice gets both lots of tags, and repeated tags count once.
@@ -55,6 +61,9 @@ through. A fallback model carries on when the first has no more.
 ## Not obvious
 `ALS`'s defaults suit big catalogues. On small ones they do worse than tuned settings, but `EASE` is
 the better choice there anyway.
+
+`NextItem` is the transition half of SLIST. The other half, which is like `EASE`, made it no better
+on MovieLens 1M, so it was left out.
 
 Tags are only used for new items. Pulling every item's factors towards its tags while fitting was
 tried on MovieLens 1M: it barely helped, and often made rare films worse.

@@ -174,3 +174,22 @@ def prepare_new_items(name: str) -> tuple[Path, list[str]]:
         items = np.searchsorted(films, known["item"].to_numpy())
         np.column_stack([items, numbers]).astype("<u4").tofile(folder / f"tags-{kind}.bin")
     return folder, sets
+
+
+def prepare_sequences(name: str) -> Path:
+    """The folder with each user's films in order, but the last, in next-train.bin, and the last
+    in next-test.bin. Every rating counts as a choice."""
+    folder = DATA / name
+    if (folder / "next-test.bin").exists():
+        return folder
+    folder.mkdir(parents=True, exist_ok=True)
+    rows = movielens(name)
+    last = pl.int_range(pl.len()).over("user") == pl.len().over("user") - 1
+    rows = rows.with_columns(last=last)
+    pairs = np.column_stack(
+        [np.unique(rows[c].to_numpy(), return_inverse=True)[1] for c in ("user", "item")]
+    ).astype("<u4")
+    in_test = rows["last"].to_numpy()
+    pairs[~in_test].tofile(folder / "next-train.bin")
+    pairs[in_test].tofile(folder / "next-test.bin")
+    return folder

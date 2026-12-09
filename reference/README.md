@@ -16,6 +16,7 @@ It fails if any of these differ by more than 1e-9, 1e-5 for `EASE`'s scores, or
 - each item's neighbour similarities, from implicit's `CosineRecommender`
 - each user's `ItemKNN` scores, from multiplying the history and similarity matrices in SciPy
 - each user's `EASE` scores, with NumPy's matrix inverse
+- each user's `NextItem` scores, from building every example in NumPy, on ml-1m
 - each user's `ALS` scores, fitted from start to finish in NumPy, on ml-1m only
 - each user's scores for new items, fitted from start to finish in NumPy, on ml-1m only, to 1e-4
 - `BiasedMF`'s predictions, fitted from start to finish in NumPy, on ml-1m only, to 1e-6
@@ -53,6 +54,19 @@ NDCG is 0.101 on ml-1m and, for a tenth of the users, 0.108 on ml-20m.
 On gowalla the two kNNs recommend slightly different items. Most places have few visitors, so many
 neighbours tie for the last spots and each library keeps different ones. implicit also counts an
 item as its own neighbour, and sometimes drops it in a tie and keeps another item instead.
+
+### The next item
+
+Every rating of ml-1m counts, and each user's last film is held out. Each model ranks every film,
+and the hit rate is the share of users whose last film was in its top 10.
+
+| model | hit rate@10 | NDCG@10 | fit |
+| --- | --- | --- | --- |
+| `Popularity` | 0.0363 | 0.0178 | |
+| `EASE` | 0.1101 | 0.0545 | |
+| `NextItem` | 0.2769 | 0.1636 | 0.34 s |
+
+ml-20m has 26,744 films once every rating counts, more than `NextItem` takes by default.
 
 ### New items
 
