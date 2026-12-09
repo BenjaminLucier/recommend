@@ -3,11 +3,12 @@ use std::hash::Hash;
 use faer::Mat;
 use rayon::prelude::*;
 
-use crate::count::as_f64;
+use crate::check::{at_least_one, not_empty, positive};
 use crate::ids::Ids;
-use crate::linear::{add_gram, solve};
-use crate::random::starting_factors;
-use crate::scale::{Scale, usable};
+use crate::maths::cast::as_f64;
+use crate::maths::linear::{add_gram, solve};
+use crate::maths::random::starting_factors;
+use crate::models::ratings::{Scale, usable};
 use crate::{Explicit, Fit, Interactions, Predict, RecommendError, Result};
 
 /// Predicts ratings from biases, like [`Bias`](crate::Bias), plus taste: a short list of numbers,
@@ -91,16 +92,9 @@ impl BiasedMF {
     }
 
     fn check(&self) -> Result<()> {
-        let (name, reason) = if self.n_factors == 0 {
-            ("n_factors", "must be at least 1")
-        } else if self.n_iterations == 0 {
-            ("n_iterations", "must be at least 1")
-        } else if !(self.l2.is_finite() && self.l2 > 0.0) {
-            ("l2", "must be finite and above 0")
-        } else {
-            return Ok(());
-        };
-        Err(RecommendError::InvalidParameter { name, reason })
+        at_least_one("n_factors", self.n_factors)?;
+        at_least_one("n_iterations", self.n_iterations)?;
+        positive("l2", self.l2)
     }
 }
 
@@ -119,9 +113,7 @@ impl<U, I: Clone> Fit<Interactions<U, I, Explicit>> for BiasedMF {
     /// break down.
     fn fit(&self, data: &Interactions<U, I, Explicit>) -> Result<FittedBiasedMF<I>> {
         self.check()?;
-        if data.n_interactions() == 0 {
-            return Err(RecommendError::EmptyInput);
-        }
+        not_empty(data)?;
         let scale = Scale::new(data.values());
         let by_user = data.ratings_by_user();
         let by_item = data.ratings_by_item();

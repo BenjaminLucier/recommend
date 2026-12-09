@@ -1,16 +1,12 @@
 use std::collections::HashSet;
 use std::hash::Hash;
 
-use faer::dyn_stack::{MemBuffer, MemStack};
-use faer::linalg::cholesky::llt::factor::{
-    LltRegularization, cholesky_in_place, cholesky_in_place_scratch,
-};
-use faer::linalg::cholesky::llt::solve::solve_in_place;
-use faer::{Mat, Par, Spec};
+use faer::Mat;
 use rayon::prelude::*;
 
-use crate::ids::Ids;
-use crate::scored::positive_ranking;
+use crate::check::{fits, not_empty, positive};
+use crate::maths::linear::solve_rows;
+use crate::models::item_weights::ItemWeights;
 use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Result};
 
 /// Learns what people choose next, from the items they chose just before.
@@ -116,12 +112,36 @@ impl Default for NextItem {
 
 /// How the weights of older items fall.
 #[derive(Debug, Clone, Copy)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "SavedRecency")
+)]
 struct Recency {
     /// How much an item counts compared with the one after it.
     ratio: f64,
     /// How many recent items count.
     window: usize,
+}
+
+/// A saved [`Recency`], before it is checked.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct SavedRecency {
+    ratio: f64,
+    window: usize,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<SavedRecency> for Recency {
+    type Error = &'static str;
+
+    fn try_from(SavedRecency { ratio, window }: SavedRecency) -> Result<Self, &'static str> {
+        if !((0.0..1.0).contains(&ratio) && window > 0) {
+            return Err("the recency is out of range");
+        }
+        Ok(Self { ratio, window })
+    }
 }
 
 impl Recency {
@@ -159,26 +179,11 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for NextItem {
     /// Besides the usual ones, `TooManyItems` above `max_items`, and `InvalidParameter` if `l2` is
     /// so small that rounding errors swamp it.
     fn fit(&self, data: &Interactions<U, I>) -> Result<FittedNextItem<I>> {
-        let (name, reason) = if !(self.l2.is_finite() && self.l2 > 0.0) {
-            ("l2", "must be finite and above 0")
-        } else if !(self.decay.is_finite() && self.decay > 0.0) {
-            ("decay", "must be finite and above 0")
-        } else {
-            ("", "")
-        };
-        if !name.is_empty() {
-            return Err(RecommendError::InvalidParameter { name, reason });
-        }
-        if data.n_interactions() == 0 {
-            return Err(RecommendError::EmptyInput);
-        }
+        positive("l2", self.l2)?;
+        positive("decay", self.decay)?;
+        not_empty(data)?;
         let n = data.n_items();
-        if n > self.max_items {
-            return Err(RecommendError::TooManyItems {
-                n_items: n,
-                max_items: self.max_items,
-            });
-        }
+        fits(n, self.max_items)?;
 
         let recency = Recency::new(self.decay);
         let histories: Vec<&[usize]> = data.item_numbers_by_user().collect();
@@ -238,55 +243,15 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for NextItem {
             gram[(item, item)] += self.l2;
         }
 
-        let weights = solve_all(gram, next).ok_or(RecommendError::InvalidParameter {
+        let weights = solve_rows(gram, next).ok_or(RecommendError::InvalidParameter {
             name: "l2",
             reason: "is too small for this data",
         })?;
         Ok(FittedNextItem {
-            items: data.item_ids().clone(),
-            weights,
+            transitions: ItemWeights::new(data.item_ids().clone(), weights),
             recency,
         })
     }
-}
-
-/// `matrix⁻¹ rightᵀ`, transposed, so that row `i` is in column `i` of `right`. Row by row, as `f32`.
-/// `None` if `matrix` isn't symmetric positive definite.
-fn solve_all(mut matrix: Mat<f64>, mut right: Mat<f64>) -> Option<Vec<f32>> {
-    let n = matrix.nrows();
-    let par = Par::rayon(0);
-    let scratch = cholesky_in_place_scratch::<f64>(n, par, Spec::default());
-    let mut memory = MemBuffer::new(scratch);
-    let stack = MemStack::new(&mut memory);
-    cholesky_in_place(
-        matrix.as_mut(),
-        LltRegularization::default(),
-        par,
-        stack,
-        Spec::default(),
-    )
-    .ok()?;
-    solve_in_place(matrix.as_ref(), right.as_mut().transpose_mut(), par, stack);
-    drop(matrix);
-    let weights: Vec<f32> = (0..n)
-        .flat_map(|row| {
-            right
-                .col_as_slice(row)
-                .iter()
-                .copied()
-                .map(narrow)
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    weights.iter().all(|w| w.is_finite()).then_some(weights)
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "f32 halves the model's size, and its 7 digits are plenty for ranking"
-)]
-fn narrow(value: f64) -> f32 {
-    value as f32
 }
 
 /// A fitted [`NextItem`].
@@ -294,70 +259,23 @@ fn narrow(value: f64) -> f32 {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(
-        try_from = "SavedNextItem<I>",
-        bound(deserialize = "I: serde::Deserialize<'de> + Clone + Eq + Hash")
-    )
+    serde(bound(deserialize = "I: serde::Deserialize<'de> + Clone + Eq + Hash"))
 )]
 pub struct FittedNextItem<I> {
-    items: Ids<I>,
     /// Row `i` is what having chosen item `i` most recently adds to every item's score.
-    weights: Vec<f32>,
+    transitions: ItemWeights<I>,
     recency: Recency,
-}
-
-/// A saved [`FittedNextItem`], before it is checked.
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-#[serde(bound = "I: serde::Deserialize<'de> + Clone + Eq + Hash")]
-struct SavedNextItem<I> {
-    items: Ids<I>,
-    weights: Vec<f32>,
-    recency: Recency,
-}
-
-#[cfg(feature = "serde")]
-impl<I> TryFrom<SavedNextItem<I>> for FittedNextItem<I> {
-    type Error = &'static str;
-
-    fn try_from(saved: SavedNextItem<I>) -> Result<Self, &'static str> {
-        let n_items = saved.items.as_slice().len();
-        if n_items.checked_mul(n_items) != Some(saved.weights.len()) {
-            return Err("the weights don't match the items");
-        }
-        if !((0.0..1.0).contains(&saved.recency.ratio) && saved.recency.window > 0) {
-            return Err("the recency is out of range");
-        }
-        Ok(Self {
-            items: saved.items,
-            weights: saved.weights,
-            recency: saved.recency,
-        })
-    }
 }
 
 impl<I: Clone + Eq + Hash> Recommend<I> for FittedNextItem<I> {
     fn rank<'a>(&'a self, history: &[I]) -> Ranking<'a, I> {
-        let items = self.items.as_slice();
+        let items = self.transitions.items();
         let mut seen = HashSet::new();
-        let known = history
-            .iter()
-            .rev()
-            .filter_map(|item| self.items.find(item));
+        let known = history.iter().rev().filter_map(|item| items.find(item));
         let latest_first: Vec<usize> = known.filter(|&item| seen.insert(item)).collect();
-
-        let mut scores = vec![0.0; items.len()];
-        let mut weight = 1.0;
-        for &item in latest_first.iter().take(self.recency.window) {
-            let row = &self.weights[item * items.len()..][..items.len()];
-            for (score, &value) in scores.iter_mut().zip(row) {
-                *score += weight * f64::from(value);
-            }
-            weight *= self.recency.ratio;
-        }
-        for item in latest_first {
-            scores[item] = 0.0;
-        }
-        positive_ranking(scores, items)
+        let weights = std::iter::successors(Some(1.0), |weight| Some(weight * self.recency.ratio));
+        let recent = latest_first.iter().copied().zip(weights);
+        self.transitions
+            .rank(recent.take(self.recency.window), &latest_first)
     }
 }

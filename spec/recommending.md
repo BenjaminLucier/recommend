@@ -1,5 +1,5 @@
 ---
-code: [src/traits.rs, src/popularity.rs, src/item_knn.rs, src/ease.rs, src/next_item.rs, src/als.rs, src/tags.rs, src/fallback.rs, src/scored.rs]
+code: [src/traits.rs, src/models/popularity.rs, src/models/item_knn.rs, src/models/ease.rs, src/models/next_item.rs, src/models/item_weights.rs, src/models/als.rs, src/models/new_items.rs, src/fallback.rs, src/scored.rs]
 tests: [tests/popularity.rs, tests/item_knn.rs, tests/ease.rs, tests/next_item.rs, tests/als.rs, tests/production.rs]
 ---
 # Recommending

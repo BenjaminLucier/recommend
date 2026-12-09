@@ -1,9 +1,10 @@
 use std::hash::Hash;
 
-use crate::count::as_f64;
+use crate::check::{not_empty, positive};
 use crate::ids::Ids;
-use crate::scale::{Scale, usable};
-use crate::{Explicit, Fit, Interactions, Predict, RecommendError, Result};
+use crate::maths::cast::as_f64;
+use crate::models::ratings::{Scale, usable};
+use crate::{Explicit, Fit, Interactions, Predict, Result};
 
 /// Predicts ratings from how good an item is and how generous a person is, and nothing about taste.
 ///
@@ -65,15 +66,8 @@ impl<U, I: Clone> Fit<Interactions<U, I, Explicit>> for Bias {
     type Fitted = FittedBias<I>;
 
     fn fit(&self, data: &Interactions<U, I, Explicit>) -> Result<FittedBias<I>> {
-        if !(self.l2.is_finite() && self.l2 > 0.0) {
-            return Err(RecommendError::InvalidParameter {
-                name: "l2",
-                reason: "must be finite and above 0",
-            });
-        }
-        if data.n_interactions() == 0 {
-            return Err(RecommendError::EmptyInput);
-        }
+        positive("l2", self.l2)?;
+        not_empty(data)?;
         let scale = Scale::new(data.values());
         let by_user = data.ratings_by_user();
         let by_item = data.ratings_by_item();

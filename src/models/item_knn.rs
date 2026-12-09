@@ -2,10 +2,11 @@ use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
-use crate::count::as_f64;
+use crate::check::{at_least_one, not_empty};
 use crate::ids::Ids;
+use crate::maths::cast::as_f64;
 use crate::scored::{Scored, keep_best, named, ranking};
-use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Recommendation, Result};
+use crate::{Fit, Interactions, Ranking, Recommend, Recommendation, Result};
 
 /// Recommends items that share users with the ones in the history: people who chose this also
 /// chose that.
@@ -55,15 +56,8 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for ItemKNN {
     type Fitted = FittedItemKNN<I>;
 
     fn fit(&self, data: &Interactions<U, I>) -> Result<FittedItemKNN<I>> {
-        if self.n_neighbors == 0 {
-            return Err(RecommendError::InvalidParameter {
-                name: "n_neighbors",
-                reason: "must be at least 1",
-            });
-        }
-        if data.n_interactions() == 0 {
-            return Err(RecommendError::EmptyInput);
-        }
+        at_least_one("n_neighbors", self.n_neighbors)?;
+        not_empty(data)?;
 
         let histories: Vec<&[usize]> = data.item_numbers_by_user().collect();
         let users_of = data.users_by_item();

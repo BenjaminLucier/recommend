@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use crate::count::as_f64;
 use crate::ids::Ids;
+use crate::maths::cast::as_f64;
 
 /// The ratings a model was fitted on: their mean, lowest and highest.
 #[derive(Debug, Clone, Copy)]

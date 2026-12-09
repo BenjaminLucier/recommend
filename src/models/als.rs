@@ -4,12 +4,13 @@ use faer::linalg::matmul::matmul;
 use faer::{Accum, ColMut, ColRef, Mat, MatRef, Par};
 use rayon::prelude::*;
 
-use crate::count::as_f64;
+use crate::check::{at_least_one, not_empty, positive};
 use crate::ids::Ids;
-use crate::linear::{add_gram, solve};
-use crate::random::starting_factors;
+use crate::maths::cast::{as_f64, narrow};
+use crate::maths::linear::{add_gram, solve};
+use crate::maths::random::starting_factors;
+use crate::models::new_items::{gather, guess_factors};
 use crate::scored::positive_ranking;
-use crate::tags::{gather, guess_factors};
 use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Result};
 
 /// Learns a short list of numbers, called factors, for every user and item, so that people's
@@ -128,22 +129,17 @@ impl ALS {
     }
 
     fn check(&self) -> Result<()> {
-        let Penalty {
-            l2,
-            unobserved_weight,
-        } = self.penalty;
-        let (name, reason) = if self.n_factors == 0 {
-            ("n_factors", "must be at least 1")
-        } else if self.n_iterations == 0 {
-            ("n_iterations", "must be at least 1")
-        } else if !(l2.is_finite() && l2 > 0.0) {
-            ("l2", "must be finite and above 0")
-        } else if !(unobserved_weight > 0.0 && unobserved_weight <= 1.0) {
-            ("unobserved_weight", "must be above 0 and at most 1")
-        } else {
-            return Ok(());
-        };
-        Err(RecommendError::InvalidParameter { name, reason })
+        at_least_one("n_factors", self.n_factors)?;
+        at_least_one("n_iterations", self.n_iterations)?;
+        positive("l2", self.penalty.l2)?;
+        let unobserved_weight = self.penalty.unobserved_weight;
+        if !(unobserved_weight > 0.0 && unobserved_weight <= 1.0) {
+            return Err(RecommendError::InvalidParameter {
+                name: "unobserved_weight",
+                reason: "must be above 0 and at most 1",
+            });
+        }
+        Ok(())
     }
 }
 
@@ -162,9 +158,7 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for ALS {
     /// break down.
     fn fit(&self, data: &Interactions<U, I>) -> Result<FittedALS<I>> {
         self.check()?;
-        if data.n_interactions() == 0 {
-            return Err(RecommendError::EmptyInput);
-        }
+        not_empty(data)?;
         let items_of: Vec<&[usize]> = data.item_numbers_by_user().collect();
         let users_of = data.users_by_item();
 
@@ -314,14 +308,6 @@ impl Factors {
         );
         products
     }
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "f32 halves the model's size, and its 7 digits are plenty for ranking"
-)]
-fn narrow(value: f64) -> f32 {
-    value as f32
 }
 
 /// A fitted [`ALS`].

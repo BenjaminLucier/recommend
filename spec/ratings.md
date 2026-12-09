@@ -1,5 +1,5 @@
 ---
-code: [src/traits.rs, src/bias.rs, src/biased_mf.rs, src/scale.rs, src/evaluate.rs]
+code: [src/traits.rs, src/models/bias.rs, src/models/biased_mf.rs, src/models/ratings.rs, src/evaluate.rs]
 tests: [tests/ratings.rs]
 ---
 # Ratings
