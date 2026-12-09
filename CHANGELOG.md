@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.8](https://github.com/BenjaminLucier/recommend/compare/v0.0.7...v0.0.8) - 2026-12-09
+
+### Added
+
+- add RP3beta ([#18](https://github.com/BenjaminLucier/recommend/pull/18))
+
 ## [0.0.7](https://github.com/BenjaminLucier/recommend/compare/v0.0.6...v0.0.7) - 2026-12-09
 
 ### Added
