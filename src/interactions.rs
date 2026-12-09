@@ -207,6 +207,87 @@ impl<U, I, F: Feedback> Interactions<U, I, F> {
     }
 }
 
+impl<U, I, F> Interactions<U, I, F>
+where
+    U: Clone + Eq + Hash,
+    I: Clone + Eq + Hash,
+    F: Feedback,
+{
+    /// Splits off each user's last `n` items, to test a model fitted on the rest.
+    ///
+    /// Returns the older items, then the last ones. Everyone keeps at least their first item in
+    /// the first part, so everyone tested has a history. Users and items keep their order.
+    ///
+    /// ```
+    /// use recommend::Interactions;
+    ///
+    /// let plays = Interactions::implicit([
+    ///     ("ana", "alien"),
+    ///     ("ana", "aliens"),
+    ///     ("ana", "alien 3"),
+    ///     ("ben", "alien"),
+    ///     ("ben", "aliens"),
+    ///     ("ben", "alien 3"),
+    ///     ("cleo", "heat"),
+    /// ]);
+    /// let (train, test) = plays.split_last(1);
+    /// assert!(train.history("ana").unwrap().eq(&["alien", "aliens"]));
+    /// assert!(test.history("ana").unwrap().eq(&["alien 3"]));
+    /// assert!(test.history("cleo").is_none());
+    /// ```
+    ///
+    /// The model still learns from a time when others had already chosen what a user is tested on.
+    /// To cut everyone off at the same moment, split the rows before building the interactions, as
+    /// in the [crate example](crate).
+    pub fn split_last(&self, n: usize) -> (Self, Self) {
+        let n_older = |range: &Range<usize>| range.len() - n.min(range.len().saturating_sub(1));
+        let older = self.part(|range| range.start..range.start + n_older(&range));
+        let last = self.part(|range| range.start + n_older(&range)..range.end);
+        (older, last)
+    }
+
+    /// The interactions in the range `keep` picks out of each user's, with the users and items that
+    /// still have some, in the same order.
+    fn part(&self, keep: impl Fn(Range<usize>) -> Range<usize>) -> Self {
+        let kept: Vec<(usize, Range<usize>)> = (0..self.n_users())
+            .map(|user| (user, keep(self.range(user))))
+            .filter(|(_, range)| !range.is_empty())
+            .collect();
+        let mut used = vec![false; self.n_items()];
+        for (_, range) in &kept {
+            for &item in &self.item_numbers[range.clone()] {
+                used[item] = true;
+            }
+        }
+        let mut items = Ids::new();
+        let mut renumbered = vec![0; self.n_items()];
+        for (number, item) in self.items().iter().enumerate() {
+            if used[number] {
+                renumbered[number] = items.number(item.clone());
+            }
+        }
+
+        let mut users = Ids::new();
+        let mut offsets = vec![0];
+        let mut item_numbers = Vec::new();
+        let mut values = Vec::new();
+        for (user, range) in kept {
+            users.number(self.users()[user].clone());
+            let numbers = self.item_numbers[range.clone()].iter();
+            item_numbers.extend(numbers.map(|&item| renumbered[item]));
+            values.extend_from_slice(&self.values[range]);
+            offsets.push(item_numbers.len());
+        }
+        Self {
+            users,
+            items,
+            offsets,
+            item_numbers,
+            values,
+        }
+    }
+}
+
 /// A row with the same user and item as an earlier one.
 struct Repeat {
     row: usize,

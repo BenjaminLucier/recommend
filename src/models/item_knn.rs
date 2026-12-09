@@ -168,6 +168,23 @@ impl<I: Clone + Eq + Hash> FittedItemKNN<I> {
 
 impl<I: Clone + Eq + Hash> Recommend<I> for FittedItemKNN<I> {
     fn rank<'a>(&'a self, history: &[I]) -> Ranking<'a, I> {
+        let scores = self.scores(history);
+        let candidates = scores
+            .into_iter()
+            .map(|(item, score)| Scored { item, score });
+        ranking(candidates.collect(), self.items.as_slice())
+    }
+
+    fn score(&self, history: &[I], items: &[I]) -> Vec<Option<f64>> {
+        let scores = self.scores(history);
+        let score = |item| scores.get(&self.items.find(item)?).copied();
+        items.iter().map(score).collect()
+    }
+}
+
+impl<I: Clone + Eq + Hash> FittedItemKNN<I> {
+    /// The score of every neighbour of the history's items, by number, without those items.
+    fn scores(&self, history: &[I]) -> HashMap<usize, f64> {
         let mut seen = HashSet::new();
         let mut scores: HashMap<usize, f64> = HashMap::new();
         for item in history.iter().filter_map(|item| self.items.find(item)) {
@@ -177,10 +194,7 @@ impl<I: Clone + Eq + Hash> Recommend<I> for FittedItemKNN<I> {
                 }
             }
         }
-        let candidates = scores
-            .into_iter()
-            .filter(|&(item, _)| !seen.contains(&item))
-            .map(|(item, score)| Scored { item, score });
-        ranking(candidates.collect(), self.items.as_slice())
+        scores.retain(|item, _| !seen.contains(item));
+        scores
     }
 }

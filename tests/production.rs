@@ -1,6 +1,8 @@
 //! Leaving items out and falling back to another model, with every model.
 
-use recommend::{ALS, EASE, Fit, Interactions, ItemKNN, Popularity, Recommend};
+use recommend::{
+    ALS, EASE, Fit, Interactions, ItemKNN, NextItem, Popularity, Recommend, Recommendation,
+};
 
 /// a, b and c go together, a and b the most. d and e are a world of their own, and e is the more
 /// popular.
@@ -10,7 +12,7 @@ fn data() -> Interactions<u32, char> {
     Interactions::implicit(rows.flat_map(|(user, items)| items.chars().map(move |i| (user, i))))
 }
 
-fn models() -> [(&'static str, Box<dyn Recommend<char>>); 4] {
+fn models() -> [(&'static str, Box<dyn Recommend<char>>); 5] {
     let data = data();
     [
         (
@@ -26,10 +28,14 @@ fn models() -> [(&'static str, Box<dyn Recommend<char>>); 4] {
             "EASE",
             Box::new(EASE::new().with_l2(1.0).fit(&data).unwrap()),
         ),
+        (
+            "NextItem",
+            Box::new(NextItem::new().with_l2(1.0).fit(&data).unwrap()),
+        ),
     ]
 }
 
-fn items(list: &[recommend::Recommendation<'_, char>]) -> String {
+fn items(list: &[Recommendation<'_, char>]) -> String {
     list.iter().map(|r| *r.item).collect()
 }
 
@@ -82,4 +88,35 @@ fn someone_with_no_history_gets_the_fallback_as_it_is() {
     let model = ItemKNN::new().fit(&data).unwrap();
     let model = model.with_fallback(popularity.clone());
     assert_eq!(model.recommend(&[], 3), popularity.recommend(&[], 3));
+}
+
+#[test]
+fn score_gives_what_rank_does_and_none_for_the_rest() {
+    let everything = ['a', 'b', 'c', 'd', 'e', 'z'];
+    for (name, model) in models() {
+        for history in [&['a'][..], &['a', 'd'], &['z'], &[]] {
+            let ranked: Vec<_> = model.rank(history).collect();
+            let scores = model.score(history, &everything);
+            for (item, score) in everything.iter().zip(scores) {
+                let listed = ranked.iter().find(|r| r.item == item).map(|r| r.score);
+                assert_eq!(score, listed, "{name}, {history:?}, {item}");
+            }
+        }
+    }
+}
+
+#[test]
+fn borrowed_items_rank_as_owned_ones_do() {
+    let plays = Interactions::implicit([("ana", "dune"), ("ana", "alien"), ("ben", "dune")]);
+    let owned = plays.users().iter().flat_map(|user| {
+        let history = plays.history(user).unwrap();
+        history.map(|item| (user.to_string(), item.to_string()))
+    });
+    let model = ItemKNN::new()
+        .fit(&Interactions::implicit(owned.collect::<Vec<_>>()))
+        .unwrap();
+    let borrowed: Vec<_> = model.rank_borrowed(&["dune"]).collect();
+    let owned: Vec<_> = model.rank(&["dune".to_string()]).collect();
+    assert_eq!(borrowed, owned);
+    assert_eq!(borrowed[0].item, "alien");
 }

@@ -40,7 +40,8 @@
 //! [`evaluate_ratings`] measures how close they get.
 //!
 //! Histories are oldest first. [`NextItem`] uses that order to predict what comes next, and
-//! [`evaluate_next`] measures it.
+//! [`evaluate_next`] measures it, on each user's last items from
+//! [`split_last`](Interactions::split_last).
 //!
 //! [`FittedALS::with_new_items`] adds items nobody has chosen yet, from tags such as genres.
 //! [`evaluate_new_items`] measures how well they are recommended.
@@ -49,6 +50,8 @@
 //!
 //! - [`rank`](Recommend::rank) is an iterator over everything a model suggests, best first. Use
 //!   `filter` on it to leave out items, such as ones out of stock.
+//! - [`score`](Recommend::score) gives a model's scores for items from elsewhere, such as search
+//!   results, to put them in order.
 //! - [`with_fallback`](Recommend::with_fallback) carries on with another model when the first has no
 //!   more, so newcomers get something too.
 //! - The `serde` feature saves fitted models and loads them again, in any format serde supports.

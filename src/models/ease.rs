@@ -170,4 +170,10 @@ impl<I: Clone + Eq + Hash> Recommend<I> for FittedEASE<I> {
         self.weights
             .rank(known.iter().map(|&item| (item, 1.0)), &known)
     }
+
+    fn score(&self, history: &[I], items: &[I]) -> Vec<Option<f64>> {
+        let known = self.weights.items().find_all(history);
+        self.weights
+            .score(known.iter().map(|&item| (item, 1.0)), &known, items)
+    }
 }

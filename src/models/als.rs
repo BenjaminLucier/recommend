@@ -10,7 +10,7 @@ use crate::maths::cast::{as_f64, narrow};
 use crate::maths::linear::{add_gram, solve};
 use crate::maths::random::starting_factors;
 use crate::models::new_items::{gather, guess_factors};
-use crate::scored::positive_ranking;
+use crate::scored::{positive_ranking, positive_scores};
 use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Result};
 
 /// Learns a short list of numbers, called factors, for every user and item, so that people's
@@ -445,19 +445,35 @@ impl<I: Clone + Eq + Hash> FittedALS<I> {
 
 impl<I: Clone + Eq + Hash> Recommend<I> for FittedALS<I> {
     fn rank<'a>(&'a self, history: &[I]) -> Ranking<'a, I> {
+        match self.scores(history) {
+            Some(scores) => positive_ranking(scores, self.items.as_slice()),
+            None => Box::new(std::iter::empty()),
+        }
+    }
+
+    fn score(&self, history: &[I], items: &[I]) -> Vec<Option<f64>> {
+        match self.scores(history) {
+            Some(scores) => positive_scores(&scores, &self.items, items),
+            None => vec![None; items.len()],
+        }
+    }
+}
+
+impl<I: Clone + Eq + Hash> FittedALS<I> {
+    /// Every item's score for this history, and 0 for the ones in it. `None` if the history has no
+    /// known items, which gets nothing.
+    fn scores(&self, history: &[I]) -> Option<Vec<f32>> {
         let known = self.items.find_all(history);
         if known.is_empty() {
-            return Box::new(std::iter::empty());
+            return None;
         }
         // Fitting solved the same equations for everyone in the data, so this failing is next to
         // impossible. If it does, there is nothing to suggest.
-        let Some(user) = self.factors.solve(&known) else {
-            return Box::new(std::iter::empty());
-        };
+        let user = self.factors.solve(&known)?;
         let mut scores = self.factors.products(&user);
         for item in known {
             scores[item] = 0.0;
         }
-        positive_ranking(scores, self.items.as_slice())
+        Some(scores)
     }
 }

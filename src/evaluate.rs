@@ -17,7 +17,8 @@ use crate::{Explicit, Interactions, Predict, Recommend, RecommendError, Recommen
 ///
 /// It uses every core, through rayon's global thread pool.
 ///
-/// Split by time, as below. A random split lets the model learn from the future.
+/// Split by time, as below, or with [`split_last`](Interactions::split_last). A random split lets
+/// the model learn from the future.
 ///
 /// ```
 /// use recommend::{Fit, Interactions, Popularity, evaluate};
@@ -37,7 +38,10 @@ use crate::{Explicit, Interactions, Predict, Recommend, RecommendError, Recommen
 ///
 /// let model = Popularity::new().fit(&train)?;
 /// let report = evaluate(&model, &train, &test, 10)?;
-/// assert_eq!(report.to_string(), "recall@10 1.000, NDCG@10 1.000 (2 users, 0 skipped)");
+/// assert_eq!(
+///     report.to_string(),
+///     "recall@10 1.000, hit rate@10 1.000, NDCG@10 1.000 (2 users, 0 skipped)"
+/// );
 /// # Ok::<(), recommend::RecommendError>(())
 /// ```
 ///
@@ -76,11 +80,12 @@ where
 
 /// Measures how well a model predicts the very next item each user chose.
 ///
-/// Like [`evaluate`], but only each user's first item in `test` is relevant, so recall is the share
-/// of users whose next item was in the top `k`, often called the hit rate. Use it for models where
-/// order matters, such as [`NextItem`](crate::NextItem).
+/// Like [`evaluate`], but only each user's first item in `test` is relevant, so the hit rate, which
+/// is the same as recall here, is the share of users whose next item was in the top `k`. Use it for
+/// models where order matters, such as [`NextItem`](crate::NextItem).
 ///
-/// Split by time: a common way is to hold out each user's last item.
+/// Split by time: a common way is to hold out each user's last item, with
+/// [`split_last`](Interactions::split_last).
 ///
 /// ```
 /// use recommend::{Fit, Interactions, NextItem, evaluate_next};
@@ -95,7 +100,7 @@ where
 /// let test = Interactions::implicit([("ben", "alien 3"), ("ben", "heat")]);
 ///
 /// let model = NextItem::new().with_l2(0.1).fit(&train)?;
-/// assert_eq!(evaluate_next(&model, &train, &test, 1)?.recall, 1.0);
+/// assert_eq!(evaluate_next(&model, &train, &test, 1)?.hit_rate, 1.0);
 /// # Ok::<(), recommend::RecommendError>(())
 /// ```
 ///
@@ -219,22 +224,25 @@ where
             }
         }
         let n_found = n_relevant - relevant.len();
-        Some((
+        Some([
             as_f64(n_found) / as_f64(n_relevant),
+            if n_found > 0 { 1.0 } else { 0.0 },
             gain / (0..k.min(n_relevant)).map(discount).sum::<f64>(),
-        ))
+        ])
     };
     // Collected in user order before adding up, so the number of cores changes nothing.
-    let scores: Vec<(f64, f64)> = test.users().par_iter().filter_map(score).collect();
+    let scores: Vec<[f64; 3]> = test.users().par_iter().filter_map(score).collect();
 
     if scores.is_empty() {
         return Err(RecommendError::NothingToEvaluate);
     }
     let n_users = scores.len();
+    let mean = |metric: usize| scores.iter().map(|s| s[metric]).sum::<f64>() / as_f64(n_users);
     Ok(RankingReport {
         k,
-        recall: scores.iter().map(|(recall, _)| recall).sum::<f64>() / as_f64(n_users),
-        ndcg: scores.iter().map(|(_, ndcg)| ndcg).sum::<f64>() / as_f64(n_users),
+        recall: mean(0),
+        hit_rate: mean(1),
+        ndcg: mean(2),
         n_users,
         n_skipped: test.n_users() - n_users,
     })
@@ -258,6 +266,8 @@ pub struct RankingReport {
     /// It divides by all of the user's relevant items, so it can't reach 1 for a user with more
     /// than `k`.
     pub recall: f64,
+    /// The share of users with at least one relevant item among those recommended.
+    pub hit_rate: f64,
     /// Normalised discounted cumulative gain, averaged over users: like recall, but finding an
     /// item near the top counts for more.
     ///
@@ -275,13 +285,15 @@ impl fmt::Display for RankingReport {
         let Self {
             k,
             recall,
+            hit_rate,
             ndcg,
             n_users,
             n_skipped,
         } = self;
         write!(
             f,
-            "recall@{k} {recall:.3}, NDCG@{k} {ndcg:.3} ({n_users} users, {n_skipped} skipped)"
+            "recall@{k} {recall:.3}, hit rate@{k} {hit_rate:.3}, NDCG@{k} {ndcg:.3} \
+             ({n_users} users, {n_skipped} skipped)"
         )
     }
 }

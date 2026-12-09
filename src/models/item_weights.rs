@@ -2,7 +2,7 @@ use std::hash::Hash;
 
 use crate::Ranking;
 use crate::ids::Ids;
-use crate::scored::positive_ranking;
+use crate::scored::{positive_ranking, positive_scores};
 
 /// A weight from every item to every other, as [`EASE`](crate::EASE) and
 /// [`NextItem`](crate::NextItem) learn them.
@@ -60,13 +60,28 @@ impl<I: Clone + Eq + Hash> ItemWeights<I> {
         &self.items
     }
 
-    /// Every item scored by the rows of the `weighted` items, each times how much it counts. Those
-    /// with a score above 0, best first, without the `seen` ones.
+    /// The items with a score above 0, best first, without the `seen` ones. See [`Self::scores`].
     pub(crate) fn rank(
         &self,
         weighted: impl IntoIterator<Item = (usize, f64)>,
         seen: &[usize],
     ) -> Ranking<'_, I> {
+        positive_ranking(self.scores(weighted, seen), self.items.as_slice())
+    }
+
+    /// The scores [`Self::rank`] would give `items`.
+    pub(crate) fn score(
+        &self,
+        weighted: impl IntoIterator<Item = (usize, f64)>,
+        seen: &[usize],
+        items: &[I],
+    ) -> Vec<Option<f64>> {
+        positive_scores(&self.scores(weighted, seen), &self.items, items)
+    }
+
+    /// Every item scored by the rows of the `weighted` items, each times how much it counts, and 0
+    /// for the `seen` ones.
+    fn scores(&self, weighted: impl IntoIterator<Item = (usize, f64)>, seen: &[usize]) -> Vec<f64> {
         let items = self.items.as_slice();
         let mut scores = vec![0.0; items.len()];
         for (item, weight) in weighted {
@@ -78,6 +93,6 @@ impl<I: Clone + Eq + Hash> ItemWeights<I> {
         for &item in seen {
             scores[item] = 0.0;
         }
-        positive_ranking(scores, items)
+        scores
     }
 }
