@@ -10,8 +10,9 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use recommend::{
-    ALS, Bias, BiasedMF, EASE, Fit, Interactions, ItemKNN, Popularity, Predict, RankingReport,
-    Recommend, Recommendation, evaluate, evaluate_new_items, evaluate_ratings,
+    ALS, Bias, BiasedMF, EASE, Fit, Interactions, ItemKNN, NextItem, Popularity, Predict,
+    RankingReport, Recommend, Recommendation, evaluate, evaluate_new_items, evaluate_next,
+    evaluate_ratings,
 };
 
 type Data = Interactions<u32, u32>;
@@ -19,13 +20,16 @@ type Data = Interactions<u32, u32>;
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [folder, k, model, setting] = args.as_slice() else {
-        anyhow::bail!("usage: reference <folder> <k> <knn|ease|als|new|ratings> <settings>");
+        anyhow::bail!("usage: reference <folder> <k> <knn|ease|als|new|next|ratings> <settings>");
     };
     let folder = Path::new(folder);
     if model == "ratings" {
         return ratings(folder);
     }
     let k: usize = k.parse()?;
+    if model == "next" {
+        return next_items(folder, k);
+    }
     if model == "new" {
         return new_items(folder, k, setting);
     }
@@ -90,6 +94,36 @@ fn new_items(folder: &Path, k: usize, set: &str) -> Result<()> {
     write(&folder.join("new.bin"), lists.into_iter())?;
     let report = evaluate_new_items(&model, &train, &test, k)?;
     println!("{{\"add_s\": {add}, \"report\": {}}}", json(&report));
+    Ok(())
+}
+
+/// Fits `NextItem` with its defaults, writes each test user's `k` best, and compares it with
+/// `Popularity` and `EASE` on the next item.
+fn next_items(folder: &Path, k: usize) -> Result<()> {
+    let train = Interactions::implicit(read(&folder.join("next-train.bin"))?);
+    let test = Interactions::implicit(read(&folder.join("next-test.bin"))?);
+    let start = Instant::now();
+    let model = NextItem::new().fit(&train)?;
+    let fit = start.elapsed().as_secs_f64();
+    let lists: Vec<_> = test
+        .users()
+        .par_iter()
+        .filter_map(|user| {
+            let history: Vec<u32> = train.history(user)?.copied().collect();
+            Some((*user, model.recommend(&history, k)))
+        })
+        .collect();
+    write(&folder.join("next.bin"), lists.into_iter())?;
+
+    let next = evaluate_next(&model, &train, &test, k)?;
+    let popularity = evaluate_next(&Popularity::new().fit(&train)?, &train, &test, k)?;
+    let ease = evaluate_next(&EASE::new().fit(&train)?, &train, &test, k)?;
+    println!(
+        "{{\"fit_s\": {fit}, \"next\": {}, \"popularity\": {}, \"ease\": {}}}",
+        json(&next),
+        json(&popularity),
+        json(&ease),
+    );
     Ok(())
 }
 

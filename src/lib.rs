@@ -39,6 +39,9 @@
 //! For ratings, [`Bias`] and [`BiasedMF`] [`Predict`] what someone would rate an item, and
 //! [`evaluate_ratings`] measures how close they get.
 //!
+//! Histories are oldest first. [`NextItem`] uses that order to predict what comes next, and
+//! [`evaluate_next`] measures it.
+//!
 //! [`FittedALS::with_new_items`] adds items nobody has chosen yet, from tags such as genres.
 //! [`evaluate_new_items`] measures how well they are recommended.
 //!
@@ -65,6 +68,7 @@ mod ids;
 mod interactions;
 mod item_knn;
 mod linear;
+mod next_item;
 mod popularity;
 mod random;
 mod scale;
@@ -77,11 +81,14 @@ pub use bias::{Bias, FittedBias};
 pub use biased_mf::{BiasedMF, FittedBiasedMF};
 pub use ease::{EASE, FittedEASE};
 pub use error::{RecommendError, Result};
-pub use evaluate::{RankingReport, RatingReport, evaluate, evaluate_new_items, evaluate_ratings};
+pub use evaluate::{
+    RankingReport, RatingReport, evaluate, evaluate_new_items, evaluate_next, evaluate_ratings,
+};
 pub use fallback::WithFallback;
 pub use feedback::{Explicit, Feedback, Implicit};
 pub use interactions::Interactions;
 pub use item_knn::{FittedItemKNN, ItemKNN};
+pub use next_item::{FittedNextItem, NextItem};
 pub use popularity::{FittedPopularity, Popularity};
 pub use traits::{Fit, Predict, Ranking, Recommend, Recommendation};
 

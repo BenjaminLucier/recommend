@@ -2,6 +2,7 @@
 
 use recommend::{
     Interactions, Ranking, Recommend, RecommendError, Recommendation, evaluate, evaluate_new_items,
+    evaluate_next,
 };
 
 /// Recommends these items in this order, whatever the history.
@@ -101,4 +102,14 @@ fn only_new_items_count_when_measuring_them() {
         result,
         Err(RecommendError::InvalidParameter { name: "k", .. })
     ));
+}
+
+#[test]
+fn only_the_very_next_item_counts_when_predicting_it() {
+    // 1's next item is b, 2's is unknown, 3's was seen before, and 7 has no history.
+    let test = Interactions::implicit([(1, 'b'), (1, 'c'), (2, 'z'), (2, 'b'), (3, 'a'), (7, 'b')]);
+    let report = evaluate_next(&Fixed(&['c', 'b']), &train(), &test, 2).unwrap();
+    assert_eq!((report.n_users, report.n_skipped), (1, 3));
+    assert_close(report.recall, 1.0);
+    assert_close(report.ndcg, 1.0 / 3_f64.log2());
 }

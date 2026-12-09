@@ -52,10 +52,10 @@ use crate::{Explicit, Interactions, Predict, Recommend, RecommendError, Recommen
 /// # Errors
 ///
 /// `InvalidParameter` if `k` is 0, and `NothingToEvaluate` if every user is skipped.
-pub fn evaluate<U, I, M>(
+pub fn evaluate<'d, U, I, M>(
     model: &M,
-    train: &Interactions<U, I>,
-    test: &Interactions<U, I>,
+    train: &'d Interactions<U, I>,
+    test: &'d Interactions<U, I>,
     k: usize,
 ) -> Result<RankingReport>
 where
@@ -64,8 +64,64 @@ where
     M: Recommend<I> + Sync + ?Sized,
 {
     let known: HashSet<&I> = train.items().iter().collect();
-    let can_count = |item: &I| known.contains(item);
-    score_lists(train, test, k, can_count, |history| {
+    let relevant = |history: &[I], next: Vec<&'d I>| {
+        let fresh = |item: &&I| known.contains(*item) && !history.contains(item);
+        next.into_iter().filter(fresh).collect()
+    };
+    score_lists(train, test, k, relevant, |history| {
+        model.recommend(history, k)
+    })
+}
+
+/// Measures how well a model predicts the very next item each user chose.
+///
+/// Like [`evaluate`], but only each user's first item in `test` is relevant, so recall is the share
+/// of users whose next item was in the top `k`, often called the hit rate. Use it for models where
+/// order matters, such as [`NextItem`](crate::NextItem).
+///
+/// Split by time: a common way is to hold out each user's last item.
+///
+/// ```
+/// use recommend::{Fit, Interactions, NextItem, evaluate_next};
+///
+/// let train = Interactions::implicit([
+///     ("ana", "alien"),
+///     ("ana", "aliens"),
+///     ("ana", "alien 3"),
+///     ("ben", "alien"),
+///     ("ben", "aliens"),
+/// ]);
+/// let test = Interactions::implicit([("ben", "alien 3"), ("ben", "heat")]);
+///
+/// let model = NextItem::new().with_l2(0.1).fit(&train)?;
+/// assert_eq!(evaluate_next(&model, &train, &test, 1)?.recall, 1.0);
+/// # Ok::<(), recommend::RecommendError>(())
+/// ```
+///
+/// Users with no history in `train` are skipped, and so are users whose next item isn't in `train`
+/// or is already in their history.
+///
+/// # Errors
+///
+/// `InvalidParameter` if `k` is 0, and `NothingToEvaluate` if every user is skipped.
+pub fn evaluate_next<'d, U, I, M>(
+    model: &M,
+    train: &'d Interactions<U, I>,
+    test: &'d Interactions<U, I>,
+    k: usize,
+) -> Result<RankingReport>
+where
+    U: Clone + Eq + Hash + Sync,
+    I: Clone + Eq + Hash + Sync,
+    M: Recommend<I> + Sync + ?Sized,
+{
+    let known: HashSet<&I> = train.items().iter().collect();
+    let relevant = |history: &[I], next: Vec<&'d I>| {
+        let first = next.into_iter().next();
+        let fresh = |item: &&I| known.contains(*item) && !history.contains(item);
+        first.filter(fresh).into_iter().collect()
+    };
+    score_lists(train, test, k, relevant, |history| {
         model.recommend(history, k)
     })
 }
@@ -107,10 +163,10 @@ where
 /// # Errors
 ///
 /// `InvalidParameter` if `k` is 0, and `NothingToEvaluate` if every user is skipped.
-pub fn evaluate_new_items<U, I, M>(
+pub fn evaluate_new_items<'d, U, I, M>(
     model: &M,
-    train: &Interactions<U, I>,
-    test: &Interactions<U, I>,
+    train: &'d Interactions<U, I>,
+    test: &'d Interactions<U, I>,
     k: usize,
 ) -> Result<RankingReport>
 where
@@ -119,19 +175,25 @@ where
     M: Recommend<I> + Sync + ?Sized,
 {
     let known: HashSet<&I> = train.items().iter().collect();
-    let can_count = |item: &I| !known.contains(item);
-    score_lists(train, test, k, can_count, |history| {
+    let relevant = |history: &[I], next: Vec<&'d I>| {
+        let fresh = |item: &&I| !known.contains(*item) && !history.contains(item);
+        next.into_iter().filter(fresh).collect()
+    };
+    score_lists(train, test, k, relevant, |history| {
         let ranking = model.rank(history);
-        ranking.filter(|r| can_count(r.item)).take(k).collect()
+        ranking
+            .filter(|r| !known.contains(r.item))
+            .take(k)
+            .collect()
     })
 }
 
-/// Compares each user's list with the items they went on to choose, out of those that can count.
-fn score_lists<'a, U, I>(
-    train: &Interactions<U, I>,
-    test: &Interactions<U, I>,
+/// Compares each user's list with their relevant items, picked from what they chose in `test`.
+fn score_lists<'a, 'd, U, I>(
+    train: &'d Interactions<U, I>,
+    test: &'d Interactions<U, I>,
     k: usize,
-    can_count: impl Fn(&I) -> bool + Sync,
+    relevant: impl Fn(&[I], Vec<&'d I>) -> Vec<&'d I> + Sync,
     list: impl Fn(&[I]) -> Vec<Recommendation<'a, I>> + Sync,
 ) -> Result<RankingReport>
 where
@@ -146,8 +208,8 @@ where
     }
     let score = |user: &U| {
         let history: Vec<I> = train.history(user).into_iter().flatten().cloned().collect();
-        let mut relevant: HashSet<&I> = test.history(user).into_iter().flatten().collect();
-        relevant.retain(|item| can_count(item) && !history.contains(item));
+        let next: Vec<&I> = test.history(user).into_iter().flatten().collect();
+        let mut relevant: HashSet<&I> = relevant(&history, next).into_iter().collect();
         if history.is_empty() || relevant.is_empty() {
             return None;
         }

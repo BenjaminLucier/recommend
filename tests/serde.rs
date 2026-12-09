@@ -3,7 +3,7 @@
 
 use recommend::{
     ALS, Bias, BiasedMF, EASE, Fit, FittedALS, FittedBias, FittedBiasedMF, FittedEASE,
-    FittedItemKNN, Interactions, ItemKNN, Popularity, Predict, Recommend,
+    FittedItemKNN, FittedNextItem, Interactions, ItemKNN, NextItem, Popularity, Predict, Recommend,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -41,6 +41,7 @@ fn every_model_recommends_the_same_after_loading() {
     assert_comes_back(&knn);
     assert_comes_back(&ALS::new().with_n_factors(2).fit(&data).unwrap());
     assert_comes_back(&EASE::new().with_l2(1.0).fit(&data).unwrap());
+    assert_comes_back(&NextItem::new().with_l2(1.0).fit(&data).unwrap());
     assert_comes_back(&knn.with_fallback(popularity));
 }
 
@@ -104,4 +105,10 @@ fn a_model_that_does_not_fit_together_is_refused() {
     let side = json!({"width": 2, "rows": [1.0]});
     let mf = json!({"items": ["a"], "side": side, "scale": scale, "l2": 1.0});
     assert_refused::<FittedBiasedMF<char>>(mf, "the factors don't match the items");
+    let recency = json!({"ratio": 0.5, "window": 2});
+    let next = json!({"items": ["a", "b"], "weights": [0, 0], "recency": recency});
+    assert_refused::<FittedNextItem<char>>(next, "the weights don't match the items");
+    let recency = json!({"ratio": 1.5, "window": 2});
+    let next = json!({"items": ["a"], "weights": [0], "recency": recency});
+    assert_refused::<FittedNextItem<char>>(next, "the recency is out of range");
 }

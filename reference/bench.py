@@ -13,7 +13,8 @@ import numpy as np
 from scipy.sparse import csr_matrix
 
 import als
-from prepare import RECORD, SOURCES, prepare, prepare_new_items, prepare_ratings
+import next_item
+from prepare import RECORD, SOURCES, prepare, prepare_new_items, prepare_ratings, prepare_sequences
 
 HERE = Path(__file__).parent
 K = 10
@@ -277,6 +278,49 @@ def expected_new_scores(train: np.ndarray, path: Path, n_users: int, n_items: in
     return np.maximum(-np.sort(-(people @ guesses.T), axis=1)[:, :K], 0)
 
 
+def bench_next(name: str) -> None:
+    folder = prepare_sequences(name)
+    ours = run(HERE / "rust/target/release/reference", folder, str(K), "next", "default")
+    train, test = (
+        np.fromfile(folder / f"next-{part}.bin", "<u4").reshape(-1, 2) for part in ("train", "test")
+    )
+    n_users, n_items = (int(n) + 1 for n in np.maximum(train.max(axis=0), test.max(axis=0)))
+    # The rows are in time order across everyone. Each user's stay in order when grouped.
+    by_user = train[np.argsort(train[:, 0], kind="stable")]
+    starts = np.r_[0, np.flatnonzero(np.diff(by_user[:, 0])) + 1]
+    histories = np.split(by_user[:, 1], starts[1:])
+    users = by_user[starts, 0]
+    weights = next_item.fit(histories, n_items, 300, 5)
+    expected = np.zeros((n_users, K))
+    for user, history in zip(users, histories, strict=True):
+        scores = next_item.scores(weights, history, 5)
+        expected[user] = np.maximum(-np.sort(-scores)[:K], 0)
+
+    recommended = np.fromfile(folder / "next.bin", RECORD)
+    keys = recommended["key"]
+    starts = np.flatnonzero(np.diff(keys, prepend=-1))
+    ranks = np.arange(len(keys)) - np.repeat(starts, np.diff(starts, append=len(keys)))
+    # A film that isn't in the training data can't be predicted, so its user isn't scored.
+    scored = test[np.isin(test[:, 1], train[:, 1]) & np.isin(test[:, 0], train[:, 0])]
+    relevant = csr_matrix((np.ones(len(scored)), scored.T), shape=(n_users, n_items))
+    recall, ndcg = metrics(keys, recommended["item"], ranks, relevant)
+    score_gap = np.abs(top(keys, recommended["score"], n_users, K) - expected).max()
+    metric_gap = max(abs(recall - ours["next"]["recall"]), abs(ndcg - ours["next"]["ndcg"]))
+
+    print(
+        f"\n{name}, the next film; largest differences: score {score_gap:.1e}, "
+        f"metric {metric_gap:.1e}\n"
+    )
+    print("| model | hit rate@10 | NDCG@10 | fit |")
+    print("| --- | --- | --- | --- |")
+    for label, key in (("`Popularity`", "popularity"), ("`EASE`", "ease"), ("`NextItem`", "next")):
+        fit = f"{ours['fit_s']:.2f} s" if key == "next" else ""
+        print(f"| {label} | {ours[key]['recall']:.4f} | {ours[key]['ndcg']:.4f} | {fit} |")
+    # Its weights are f32, so its scores are only that close.
+    if score_gap > 1e-5 or metric_gap > 1e-9:
+        raise SystemExit(f"{name}: next items differ")
+
+
 def bench_ratings(name: str) -> None:
     folder = prepare_ratings(name)
     ours = run(HERE / "rust/target/release/reference", folder, str(K), "ratings", "default")
@@ -327,6 +371,8 @@ def main() -> None:
         bench(name)
         if name != "gowalla":
             bench_new_items(name)
+        if name == "ml-1m":
+            bench_next(name)
             bench_ratings(name)
 
 
