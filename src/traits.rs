@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::hash::Hash;
+
 use crate::{Result, WithFallback};
 
 /// Learns from data: implemented by a model's config.
@@ -64,6 +67,63 @@ pub trait Recommend<I> {
     /// There are fewer than `k` results, or none, when the model has nothing more to suggest.
     fn recommend(&self, history: &[I], k: usize) -> Vec<Recommendation<'_, I>> {
         self.rank(history).take(k).collect()
+    }
+
+    /// How strongly each of `items` is recommended for someone with this history, in the same
+    /// order: its score in [`rank`](Recommend::rank), or `None` if `rank` doesn't list it.
+    ///
+    /// Use it to put items from elsewhere in order, such as search results. `None` means the model
+    /// has nothing to say for the item: it is unknown, in the history, or not suggested at all.
+    ///
+    /// ```
+    /// use recommend::{Fit, Interactions, ItemKNN, Recommend};
+    ///
+    /// let plays = Interactions::implicit([("ana", "dune"), ("ana", "alien"), ("ben", "heat")]);
+    /// let model = ItemKNN::new().fit(&plays)?;
+    ///
+    /// let results = ["heat", "alien", "arrival"];
+    /// let scores = model.score(&["dune"], &results);
+    /// assert!(scores[0].is_none() && scores[1].is_some() && scores[2].is_none());
+    ///
+    /// // Best first, with the items the model has nothing to say for last, in their own order.
+    /// let mut ordered: Vec<_> = results.iter().zip(scores).collect();
+    /// ordered.sort_by(|(_, a), (_, b)| b.partial_cmp(a).unwrap());
+    /// assert_eq!(*ordered[0].0, "alien");
+    /// # Ok::<(), recommend::RecommendError>(())
+    /// ```
+    ///
+    /// The models in this crate look the items up directly. The default goes through all of `rank`.
+    fn score(&self, history: &[I], items: &[I]) -> Vec<Option<f64>>
+    where
+        I: Eq + Hash,
+    {
+        let ranked: HashMap<&I, f64> = self.rank(history).map(|r| (r.item, r.score)).collect();
+        items.iter().map(|item| ranked.get(item).copied()).collect()
+    }
+
+    /// [`rank`](Recommend::rank) for a history of borrowed items, such as `&str` for a model of
+    /// `String`s, which saves writing the conversion.
+    ///
+    /// ```
+    /// use recommend::{Fit, Interactions, Popularity, Recommend};
+    ///
+    /// let plays = Interactions::implicit([("ana".to_string(), "dune".to_string())]);
+    /// let model = Popularity::new().fit(&plays)?;
+    ///
+    /// let history: Vec<&str> = vec!["alien"];
+    /// assert_eq!(model.rank_borrowed(&history).next().unwrap().item, "dune");
+    /// # Ok::<(), recommend::RecommendError>(())
+    /// ```
+    ///
+    /// Each item is copied with `to_owned` first, which is quick next to ranking. It isn't available
+    /// on a `dyn Recommend`.
+    fn rank_borrowed<'a, Q>(&'a self, history: &[&Q]) -> Ranking<'a, I>
+    where
+        Self: Sized,
+        Q: ToOwned<Owned = I> + ?Sized,
+    {
+        let history: Vec<I> = history.iter().map(|&item| item.to_owned()).collect();
+        self.rank(&history)
     }
 
     /// Carries on with another model's recommendations when this one has no more, so that people

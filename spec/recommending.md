@@ -35,12 +35,19 @@ no need to fit again.
 A model can also give its whole ranking as an iterator, best first, for callers to filter or page
 through. A fallback model carries on when the first has no more.
 
+A model can score a list of items from elsewhere, such as search results, so callers can put them in
+order. Each gets the score the ranking gives it, or none.
+
 ## Rules
 - Items in the history are never recommended.
 - Items the model doesn't know are ignored, and repeats in the history count once.
 - The list is shorter than asked when the model has nothing more to suggest. It is never padded,
   unless there is a fallback.
 - A list of k is the start of the ranking.
+- An item's score is its score in the ranking, or none if the ranking doesn't list it: it is
+  unknown, in the history, or not suggested.
+- A history of borrowed items, such as `&str` for a model of `String`s, ranks as the owned items
+  would.
 - A fallback's items come after the model's own, and never repeat them.
 - Fitting on no interactions is refused.
 - Ties go to the item that appeared first in the data.
@@ -71,6 +78,14 @@ tried on MovieLens 1M: it barely helped, and often made rare films worse.
 New items seldom reach the top of a list, so give them a place of their own by filtering the
 ranking. Counting popular items for more when learning tags moves new ones up, but made the list
 less accurate with genres.
+
+Scoring a list looks each item up in the model's scores, rather than going through the ranking, for
+every model in the crate. A model of someone else's gets the default, which goes through the
+ranking.
+
+Borrowed histories are copied before ranking. Looking items up without copying would need every
+model, including people's own, to do the lookup, and would stop models being used as
+`dyn Recommend`. The copies are quick next to the ranking.
 
 There is no filter setting. The ranking is lazy, so filtering it costs little more than asking for a
 list, and callers already know how iterators work.

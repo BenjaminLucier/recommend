@@ -25,8 +25,9 @@ machine learning on feature data.
   `with_new_items` adds items nobody has chosen yet, from tags such as genres, without fitting
   again.
 - **`Popularity`**: the baseline to beat, and a fallback for people with no history.
-- **`evaluate`**: recall and NDCG on what people went on to choose. `evaluate_new_items` does the
-  same for new items, and `evaluate_next` checks the very next item.
+- **`evaluate`**: recall, hit rate and NDCG on what people went on to choose. `evaluate_new_items`
+  does the same for new items, and `evaluate_next` checks the very next item. `split_last` holds
+  out each user's last items to test on.
 
 For ratings:
 
@@ -38,6 +39,8 @@ For production:
 
 - **`rank`** is an iterator over everything a model suggests, best first. Leave out what's sold out
   with a plain `filter`: `model.rank(&history).filter(|r| in_stock.contains(r.item)).take(10)`.
+- **`score`** gives a model's scores for items from elsewhere, such as search results, to put
+  them in order.
 - **`with_fallback`** carries on with another model when the first has no more, so newcomers get
   something too.
 - **The `serde` feature** saves fitted models and loads them again.

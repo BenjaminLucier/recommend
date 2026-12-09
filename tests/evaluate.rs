@@ -1,4 +1,4 @@
-//! What recall and NDCG come to, and who counts.
+//! What recall, hit rate and NDCG come to, and who counts.
 
 use recommend::{
     Interactions, Ranking, Recommend, RecommendError, Recommendation, evaluate, evaluate_new_items,
@@ -32,6 +32,7 @@ fn scores_are_averaged_over_users() {
     // User 1 finds one of two at the top: recall 0.5, NDCG 1 / (1 + 1 / log2(3)) = 0.613147.
     // User 2 finds the only one at the top: 1 and 1. User 3 finds nothing: 0 and 0.
     assert_close(report.recall, 0.5);
+    assert_close(report.hit_rate, 2.0 / 3.0);
     assert_close(report.ndcg, 0.537_716);
     assert_eq!((report.n_users, report.n_skipped), (3, 0));
 }
@@ -49,6 +50,7 @@ fn recall_divides_by_every_relevant_item_and_ndcg_by_the_best_list_of_k() {
     let test = Interactions::implicit([(1, 'b'), (1, 'c'), (1, 'd'), (1, 'e')]);
     let report = evaluate(&Fixed(&['b']), &train(), &test, 1).unwrap();
     assert_close(report.recall, 0.25);
+    assert_close(report.hit_rate, 1.0);
     assert_close(report.ndcg, 1.0);
 }
 
@@ -111,5 +113,6 @@ fn only_the_very_next_item_counts_when_predicting_it() {
     let report = evaluate_next(&Fixed(&['c', 'b']), &train(), &test, 2).unwrap();
     assert_eq!((report.n_users, report.n_skipped), (1, 3));
     assert_close(report.recall, 1.0);
+    assert_close(report.hit_rate, 1.0);
     assert_close(report.ndcg, 1.0 / 3_f64.log2());
 }

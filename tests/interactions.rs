@@ -78,3 +78,35 @@ fn rating_an_item_twice_is_refused_at_the_earliest_repeat() {
         })
     ));
 }
+
+#[test]
+fn split_last_takes_each_users_last_items_and_leaves_them_one() {
+    let plays =
+        Interactions::implicit([(1, 'a'), (2, 'b'), (1, 'b'), (1, 'c'), (2, 'd'), (3, 'e')]);
+    let (older, last) = plays.split_last(2);
+    assert!(older.history(&1).unwrap().eq(&['a']));
+    assert!(last.history(&1).unwrap().eq(&['b', 'c']));
+    // 2 has only two, so keeps the first; 3 has one, so isn't tested.
+    assert!(older.history(&2).unwrap().eq(&['b']));
+    assert!(last.history(&2).unwrap().eq(&['d']));
+    assert!(older.history(&3).unwrap().eq(&['e']));
+    assert!(last.history(&3).is_none());
+    // Users and items keep their order, and each part has only its own.
+    assert_eq!(older.users(), [1, 2, 3]);
+    assert_eq!(older.items(), ['a', 'b', 'e']);
+    assert_eq!(last.users(), [1, 2]);
+    assert_eq!(last.items(), ['b', 'c', 'd']);
+}
+
+#[test]
+fn split_last_keeps_ratings_and_takes_nothing_for_zero() {
+    let ratings = Interactions::explicit([(1, 'a', 4.0), (1, 'b', 2.0), (2, 'a', 5.0)]).unwrap();
+    let (older, last) = ratings.split_last(1);
+    assert!(older.ratings(&1).unwrap().eq([(&'a', 4.0)]));
+    assert!(last.ratings(&1).unwrap().eq([(&'b', 2.0)]));
+    assert!(older.ratings(&2).unwrap().eq([(&'a', 5.0)]));
+
+    let (all, none) = ratings.split_last(0);
+    assert_eq!(all.n_interactions(), 3);
+    assert_eq!((none.n_users(), none.n_items()), (0, 0));
+}

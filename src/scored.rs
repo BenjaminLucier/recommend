@@ -1,7 +1,9 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+use std::hash::Hash;
 use std::iter;
 
+use crate::ids::Ids;
 use crate::{Ranking, Recommendation};
 
 /// An item, by number, and its score. The greater one is better: the higher score, and in a tie,
@@ -57,6 +59,20 @@ pub(crate) fn positive_ranking<I>(scores: Vec<impl Into<f64>>, items: &[I]) -> R
     let positive = numbered.filter(|&(_, score)| score > 0.0);
     let positive = positive.map(|(item, score)| Scored { item, score });
     ranking(positive.collect(), items)
+}
+
+/// The score of each of `items`, as [`positive_ranking`] would give it: `None` for an item the
+/// model doesn't know or whose score isn't above 0. `scores` has one for each of `ids`.
+pub(crate) fn positive_scores<I: Clone + Eq + Hash>(
+    scores: &[impl Into<f64> + Copy],
+    ids: &Ids<I>,
+    items: &[I],
+) -> Vec<Option<f64>> {
+    let score = |item| {
+        let score = scores[ids.find(item)?].into();
+        (score > 0.0).then_some(score)
+    };
+    items.iter().map(score).collect()
 }
 
 /// The item's number back to the caller's id.

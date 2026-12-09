@@ -269,13 +269,31 @@ pub struct FittedNextItem<I> {
 
 impl<I: Clone + Eq + Hash> Recommend<I> for FittedNextItem<I> {
     fn rank<'a>(&'a self, history: &[I]) -> Ranking<'a, I> {
+        let latest_first = self.latest_first(history);
+        self.transitions
+            .rank(self.recent(&latest_first), &latest_first)
+    }
+
+    fn score(&self, history: &[I], items: &[I]) -> Vec<Option<f64>> {
+        let latest_first = self.latest_first(history);
+        let recent = self.recent(&latest_first);
+        self.transitions.score(recent, &latest_first, items)
+    }
+}
+
+impl<I: Clone + Eq + Hash> FittedNextItem<I> {
+    /// The known items in the history, by number, the latest first and each once.
+    fn latest_first(&self, history: &[I]) -> Vec<usize> {
         let items = self.transitions.items();
         let mut seen = HashSet::new();
         let known = history.iter().rev().filter_map(|item| items.find(item));
-        let latest_first: Vec<usize> = known.filter(|&item| seen.insert(item)).collect();
+        known.filter(|&item| seen.insert(item)).collect()
+    }
+
+    /// The recent items that count, from [`Self::latest_first`], and how much each counts.
+    fn recent(&self, latest_first: &[usize]) -> impl Iterator<Item = (usize, f64)> {
         let weights = std::iter::successors(Some(1.0), |weight| Some(weight * self.recency.ratio));
         let recent = latest_first.iter().copied().zip(weights);
-        self.transitions
-            .rank(recent.take(self.recency.window), &latest_first)
+        recent.take(self.recency.window)
     }
 }
