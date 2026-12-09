@@ -1,6 +1,6 @@
 [package]
 name = "recommend"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 # The same as predict's. The MSRV job checks it; raised only in its own commit.
 rust-version = "1.88"
