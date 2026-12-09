@@ -28,7 +28,7 @@ exclude = [
 # off to leave out sparse solvers, random matrices and .npy files.
 faer = { version = "0.24.4", default-features = false, features = ["std", "linalg", "rayon"] }
 # Saving and loading fitted models.
-serde = { version = "1.0.229", features = ["derive"], optional = true }
+serde = { version = "1.0.228", features = ["derive"], optional = true }
 thiserror = "2.0.21"
 
 [package.metadata.docs.rs]
