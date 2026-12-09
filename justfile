@@ -23,3 +23,7 @@ lint:
 test:
     cargo nextest run --all-features --locked
     cargo test --doc --all-features --locked
+
+# Check and time the models against Python's implicit on real data. Downloads 310 MB the first time.
+bench *datasets:
+    uv run --directory reference bench.py {{ datasets }}

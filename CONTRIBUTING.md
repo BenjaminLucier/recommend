@@ -40,6 +40,7 @@ Tests run on Linux, macOS and Windows. zizmor checks `.github/workflows/`.
 - [`spec/`](spec/README.md) says how each feature behaves. A change in behaviour changes its page in
   the same PR.
 - Tests live in `tests/` and use only the public API.
+- [`reference/`](reference/README.md) checks and times the models on real data. CI doesn't run it.
 
 ## Commit messages and PR titles
 

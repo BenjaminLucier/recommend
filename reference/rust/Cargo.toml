@@ -1,0 +1,19 @@
+[package]
+name = "reference"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Its own workspace, so the crate's checks and lock file leave it alone.
+[workspace]
+
+[dependencies]
+anyhow = "1.0.100"
+recommend = { path = "../.." }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"

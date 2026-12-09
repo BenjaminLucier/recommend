@@ -18,6 +18,7 @@ exclude = [
     "/SECURITY.md",
     "/deny.toml",
     "/justfile",
+    "/reference",
     "/release-plz.toml",
     "/spec",
 ]
