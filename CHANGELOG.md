@@ -8,6 +8,18 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.2](https://github.com/BenjaminLucier/recommend/compare/v0.0.1...v0.0.2) - 2026-12-09
+
+### Added
+
+- [**breaking**] add ALS and run evaluate on every core ([#5](https://github.com/BenjaminLucier/recommend/pull/5))
+- [**breaking**] add rank, with_fallback and saving models ([#4](https://github.com/BenjaminLucier/recommend/pull/4))
+- add EASE ([#3](https://github.com/BenjaminLucier/recommend/pull/3))
+
+### Other
+
+- check ItemKNN and evaluate on real data ([#2](https://github.com/BenjaminLucier/recommend/pull/2))
+
 ## [0.0.1] - 2026-12-07
 
 ### Added
