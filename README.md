@@ -31,7 +31,7 @@ machine learning on feature data.
 - **`evaluate`**: recall, hit rate and NDCG on what people went on to choose, and how many
   different items were recommended and how popular they were. `evaluate_new_items` does the same
   for new items, and `evaluate_next` checks the very next item. `split_last` holds out each user's
-  last items to test on.
+  last items to test on, and the crate docs show how to tune a model's settings with it.
 
 For ratings:
 
