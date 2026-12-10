@@ -8,6 +8,16 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.13](https://github.com/BenjaminLucier/recommend/compare/v0.0.12...v0.0.13) - 2026-12-10
+
+### Added
+
+- [**breaking**] number the saved format and keep loading old saves ([#32](https://github.com/BenjaminLucier/recommend/pull/32))
+
+### Other
+
+- cover predict through pointers and saving the ratings settings and reports ([#31](https://github.com/BenjaminLucier/recommend/pull/31))
+
 ## [0.0.12](https://github.com/BenjaminLucier/recommend/compare/v0.0.11...v0.0.12) - 2026-12-10
 
 ### Added
