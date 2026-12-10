@@ -2,6 +2,7 @@
 
 Recommender systems for Rust.
 
+[User guide](https://benjaminlucier.github.io/recommend/) ·
 [How it behaves](https://github.com/BenjaminLucier/recommend/tree/main/spec) ·
 [Changelog](CHANGELOG.md)
 
