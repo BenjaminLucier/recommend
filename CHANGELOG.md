@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/BenjaminLucier/recommend/compare/v0.0.13...v0.0.14) - 2026-12-10
+
+### Fixed
+
+- say "1 item" and "1 user" in a ranking report ([#34](https://github.com/BenjaminLucier/recommend/pull/34))
+
 ## [0.0.13](https://github.com/BenjaminLucier/recommend/compare/v0.0.12...v0.0.13) - 2026-12-10
 
 ### Added
