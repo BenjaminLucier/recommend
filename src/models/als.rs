@@ -64,11 +64,17 @@ use longest_first::{LongestFirst, dot};
 /// assert_eq!(model.recommend(&["alien"], 1)[0].item, &"dune");
 /// # Ok::<(), recommend::RecommendError>(())
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default, deny_unknown_fields)
+)]
 pub struct ALS {
     n_factors: usize,
     n_iterations: usize,
-    penalty: Penalty,
+    l2: f64,
+    unobserved_weight: f64,
     weight_power: f64,
     seed: u64,
 }
@@ -95,10 +101,8 @@ impl ALS {
         Self {
             n_factors: 64,
             n_iterations: 8,
-            penalty: Penalty {
-                l2: 0.0003,
-                unobserved_weight: 0.1,
-            },
+            l2: 0.0003,
+            unobserved_weight: 0.1,
             weight_power: WEIGHT_POWER,
             seed: 0,
         }
@@ -123,7 +127,7 @@ impl ALS {
     /// [`with_unobserved_weight`](ALS::with_unobserved_weight).
     #[must_use]
     pub fn with_l2(mut self, l2: f64) -> Self {
-        self.penalty.l2 = l2;
+        self.l2 = l2;
         self
     }
 
@@ -134,7 +138,7 @@ impl ALS {
     /// suit big ones. For up to tens of thousands of items, try 0.3 with an `l2` of 0.003.
     #[must_use]
     pub fn with_unobserved_weight(mut self, unobserved_weight: f64) -> Self {
-        self.penalty.unobserved_weight = unobserved_weight;
+        self.unobserved_weight = unobserved_weight;
         self
     }
 
@@ -162,14 +166,14 @@ impl ALS {
     fn check(&self) -> Result<()> {
         at_least_one("n_factors", self.n_factors)?;
         at_least_one("n_iterations", self.n_iterations)?;
-        positive("l2", self.penalty.l2)?;
+        positive("l2", self.l2)?;
         if !(self.weight_power.is_finite() && self.weight_power >= 0.0) {
             return Err(RecommendError::InvalidParameter {
                 name: "weight_power",
                 reason: "must be finite and at least 0",
             });
         }
-        let unobserved_weight = self.penalty.unobserved_weight;
+        let unobserved_weight = self.unobserved_weight;
         if !(unobserved_weight > 0.0 && unobserved_weight <= 1.0) {
             return Err(RecommendError::InvalidParameter {
                 name: "unobserved_weight",
@@ -211,7 +215,11 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for ALS {
 
         let start = starting_factors(self.n_factors, self.seed).map(narrow);
         let start = start.take(data.n_items() * self.n_factors).collect();
-        let mut items = Factors::new(start, self.n_factors, self.penalty);
+        let penalty = Penalty {
+            l2: self.l2,
+            unobserved_weight: self.unobserved_weight,
+        };
+        let mut items = Factors::new(start, self.n_factors, penalty);
         for _ in 0..self.n_iterations {
             let updated = items
                 .solve_all(&items_of, &items_confidence)

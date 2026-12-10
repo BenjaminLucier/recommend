@@ -11,7 +11,8 @@ use crate::{Fit, Interactions, Ranking, Recommend, Recommendation, Result};
 /// fallback for people with no history.
 ///
 /// An item's score is how many users interacted with it. Ties go to the item that appeared first.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Popularity;
 
 impl Popularity {

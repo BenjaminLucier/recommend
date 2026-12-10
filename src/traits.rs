@@ -185,3 +185,30 @@ pub struct Recommendation<'a, I> {
     /// Higher is better. Only comparable with scores from the same call.
     pub score: f64,
 }
+
+/// Forwards to the model, so a reference, a `Box` or an `Arc` of one recommends too: a model chosen
+/// at run time can have a fallback, and one model can be shared between threads.
+macro_rules! forward {
+    ($($pointer:ty),+) => {$(
+        impl<I, M: Recommend<I> + ?Sized> Recommend<I> for $pointer {
+            fn rank<'a>(&'a self, history: &[I]) -> Ranking<'a, I> {
+                (**self).rank(history)
+            }
+
+            fn score(&self, history: &[I], items: &[I]) -> Vec<Option<f64>>
+            where
+                I: Eq + Hash,
+            {
+                (**self).score(history, items)
+            }
+        }
+
+        impl<I, M: Predict<I> + ?Sized> Predict<I> for $pointer {
+            fn predict(&self, ratings: &[(I, f64)], items: &[I]) -> Vec<f64> {
+                (**self).predict(ratings, items)
+            }
+        }
+    )+};
+}
+
+forward!(&M, Box<M>, std::sync::Arc<M>);

@@ -4,7 +4,7 @@ pub type Result<T, E = RecommendError> = std::result::Result<T, E>;
 /// Every fallible operation in this crate returns this error.
 ///
 /// Rows are positions in the input, counted from 0.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum RecommendError {
     /// There are no interactions to learn from.

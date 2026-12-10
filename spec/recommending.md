@@ -54,6 +54,8 @@ order. Each gets the score the ranking gives it, or none.
 - A history of borrowed items, such as `&str` for a model of `String`s, ranks as the owned items
   would.
 - A fallback's items come after the model's own, and never repeat them.
+- A reference, `Box` or `Arc` of a model recommends and scores exactly as the model does.
+- Fitted models can be shared between threads.
 - Fitting on no interactions is refused.
 - Ties go to the item that appeared first in the data.
 - A model for implicit feedback can't be fitted on ratings: it doesn't compile.
@@ -92,7 +94,12 @@ would give, and `score` works its products out the same way, so the two agree. B
 nearly all of them have to be scored anyway, and scoring them in one go is quicker.
 
 `NextItem` is the transition half of SLIST. The other half, which is like `EASE`, made it no better
-on MovieLens 1M, so it was left out.
+on MovieLens 1M, so it was left out. Tried again with the whole blend, the hit rate@10 went from
+0.277 to 0.285 at best: within noise, and no more than tuning `decay` gains.
+
+There is no `similar_items`. A history of one item already gives what goes with it, for every model,
+and for `ItemKNN` and `RP3beta` that is the item's neighbours by similarity. A second way to ask
+would only differ in returning a list instead of a ranking.
 
 Tags are only used for new items. Pulling every item's factors towards its tags while fitting was
 tried on MovieLens 1M: it barely helped, and often made rare films worse.

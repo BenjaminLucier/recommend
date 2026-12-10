@@ -35,11 +35,11 @@ fn assert_ranked(actual: &[Recommendation<'_, char>], expected: &[(char, f64)]) 
 #[test]
 fn similarity_is_the_cosine_of_the_items_users() {
     let model = fitted(20);
-    let similar = model.similar_items(&'a', 10).unwrap();
+    let similar = model.recommend(&['a'], 10);
     assert_ranked(&similar, &[('b', 0.577_350), ('c', 0.353_553)]);
-    let similar = model.similar_items(&'c', 1).unwrap();
+    let similar = model.recommend(&['c'], 1);
     assert_ranked(&similar, &[('b', 0.408_248)]);
-    assert!(model.similar_items(&'z', 10).is_none());
+    assert_ranked(&model.recommend(&['z'], 10), &[]);
 }
 
 #[test]

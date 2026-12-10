@@ -1,10 +1,9 @@
-use std::borrow::Borrow;
 use std::hash::Hash;
 
 use crate::check::{at_least_one, not_empty};
 use crate::maths::cast::as_f64;
 use crate::models::item_neighbors::ItemNeighbors;
-use crate::{Fit, Interactions, Ranking, Recommend, Recommendation, Result};
+use crate::{Fit, Interactions, Ranking, Recommend, Result};
 
 /// Recommends items that share users with the ones in the history: people who chose this also
 /// chose that.
@@ -18,13 +17,19 @@ use crate::{Fit, Interactions, Ranking, Recommend, Recommendation, Result};
 /// which is 1 when the same people chose both and 0 when nobody did. Dividing by the items' own
 /// popularity stops a hit from being similar to everything. Each item keeps its nearest
 /// neighbours, and a recommendation's score is the sum of its similarities to the items in the
-/// history that have it as a neighbour.
+/// history that have it as a neighbour. So a history of one item gives its neighbours, most similar
+/// first.
 ///
 /// Ties go to the item that appeared first in the data.
 ///
 /// Fitting compares every pair of items within each user's history, so time grows with the square
 /// of the longest histories. Consider dropping bots and other extreme users first.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default, deny_unknown_fields)
+)]
 pub struct ItemKNN {
     n_neighbors: usize,
 }
@@ -82,30 +87,6 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for ItemKNN {
 )]
 pub struct FittedItemKNN<I> {
     neighbors: ItemNeighbors<I>,
-}
-
-impl<I: Clone + Eq + Hash> FittedItemKNN<I> {
-    /// The `k` items most similar to this one, best first, or `None` if the model doesn't know it.
-    ///
-    /// There are at most as many as the model keeps neighbours.
-    ///
-    /// ```
-    /// use recommend::{Fit, Interactions, ItemKNN};
-    ///
-    /// let plays = Interactions::implicit([("ana", "dune"), ("ana", "alien"), ("ben", "dune")]);
-    /// let model = ItemKNN::new().fit(&plays)?;
-    ///
-    /// assert_eq!(model.similar_items("dune", 5).unwrap()[0].item, &"alien");
-    /// assert!(model.similar_items("heat", 5).is_none());
-    /// # Ok::<(), recommend::RecommendError>(())
-    /// ```
-    pub fn similar_items<Q>(&self, item: &Q, k: usize) -> Option<Vec<Recommendation<'_, I>>>
-    where
-        I: Borrow<Q>,
-        Q: Eq + Hash + ?Sized,
-    {
-        self.neighbors.similar(item, k)
-    }
 }
 
 impl<I: Clone + Eq + Hash> Recommend<I> for FittedItemKNN<I> {
