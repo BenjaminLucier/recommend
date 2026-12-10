@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.9](https://github.com/BenjaminLucier/recommend/compare/v0.0.8...v0.0.9) - 2026-12-10
+
+### Added
+
+- report how many items were recommended and how popular they were ([#21](https://github.com/BenjaminLucier/recommend/pull/21))
+
 ## [0.0.8](https://github.com/BenjaminLucier/recommend/compare/v0.0.7...v0.0.8) - 2026-12-09
 
 ### Added
