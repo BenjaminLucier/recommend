@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::thread;
 
 use recommend::{
-    ALS, Bias, BiasedMF, EASE, Fit, Interactions, ItemKNN, NextItem, Popularity, RP3beta,
+    ALS, Bias, BiasedMF, EASE, Fit, Interactions, ItemKNN, NextItem, Popularity, Predict, RP3beta,
     Recommend, Recommendation,
 };
 
@@ -154,4 +154,31 @@ fn models_can_be_shared_between_threads() {
     let other = Arc::clone(&shared);
     let there = thread::spawn(move || items(&other.recommend(&['a'], 2)));
     assert_eq!(there.join().unwrap(), items(&shared.recommend(&['a'], 2)));
+}
+
+#[test]
+fn a_shared_model_recommends_and_predicts_as_the_model_does() {
+    fn recommends<R: Recommend<char>>(model: R) -> String {
+        items(&model.recommend(&['a'], 3))
+    }
+    fn predicts<P: Predict<char>>(model: P) -> Vec<f64> {
+        model.predict(&[('a', 5.0)], &['a', 'b', 'z'])
+    }
+    let model = ItemKNN::new().fit(&data()).unwrap();
+    let expected = recommends(&model);
+    assert_eq!(recommends(Box::new(model.clone())), expected);
+    assert_eq!(recommends(Arc::new(model)), expected);
+
+    let ratings = Interactions::explicit([(1, 'a', 5.0), (1, 'b', 2.0), (2, 'b', 3.0)]).unwrap();
+    let bias = Bias::new().fit(&ratings).unwrap();
+    let mf = BiasedMF::new().with_n_factors(2).fit(&ratings).unwrap();
+    let expected = (predicts(&bias), predicts(&mf));
+    assert_eq!(
+        (
+            predicts(Box::new(bias.clone())),
+            predicts(Box::new(mf.clone()))
+        ),
+        expected
+    );
+    assert_eq!((predicts(Arc::new(bias)), predicts(Arc::new(mf))), expected);
 }
