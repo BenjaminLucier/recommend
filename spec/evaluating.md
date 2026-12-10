@@ -65,6 +65,3 @@ rest of theirs. Nothing else is needed, because models recommend from a history.
 - There is no random split, because it lets the model learn from the future.
 - There are no timestamps in `Interactions` and no time-cutoff split. Rows come oldest first, so
   cutting them at one moment is `split_at` on the caller's own rows, and decay by age is a weight.
-- A blend of `NextItem` with an order-free part, as in SLIST, was tried on ml-1m. At its best it
-  raised the hit rate@10 from 0.277 to 0.285, within noise and no more than tuning `decay` gains,
-  so it isn't offered.

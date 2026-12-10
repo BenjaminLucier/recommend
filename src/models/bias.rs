@@ -33,7 +33,12 @@ use crate::{Explicit, Fit, Interactions, Predict, Result};
 /// assert!(predicted[0] > 4.5);
 /// # Ok::<(), recommend::RecommendError>(())
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default, deny_unknown_fields)
+)]
 pub struct Bias {
     l2: f64,
 }

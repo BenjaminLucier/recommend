@@ -34,7 +34,12 @@ use crate::{Explicit, Fit, Interactions, Predict, RecommendError, Result};
 ///
 /// Fitting uses every core, through rayon's global thread pool. The same data, settings and
 /// machine give the same model, however many cores there are.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default, deny_unknown_fields)
+)]
 pub struct BiasedMF {
     n_factors: usize,
     n_iterations: usize,

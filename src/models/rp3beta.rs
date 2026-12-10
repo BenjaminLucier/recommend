@@ -1,10 +1,9 @@
-use std::borrow::Borrow;
 use std::hash::Hash;
 
 use crate::check::{at_least_one, not_empty};
 use crate::maths::cast::as_f64;
 use crate::models::item_neighbors::ItemNeighbors;
-use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Recommendation, Result};
+use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Result};
 
 /// Recommends items a short random walk reaches from the history, made fairer to less popular
 /// items.
@@ -28,7 +27,12 @@ use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Recommendatio
 ///
 /// Fitting compares every pair of items within each user's history, so time grows with the square
 /// of the longest histories. Consider dropping bots and other extreme users first.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default, deny_unknown_fields)
+)]
 pub struct RP3beta {
     n_neighbors: usize,
     alpha: f64,
@@ -130,30 +134,6 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for RP3beta {
 )]
 pub struct FittedRP3beta<I> {
     neighbors: ItemNeighbors<I>,
-}
-
-impl<I: Clone + Eq + Hash> FittedRP3beta<I> {
-    /// The `k` items most similar to this one, best first, or `None` if the model doesn't know it.
-    ///
-    /// There are at most as many as the model keeps neighbours.
-    ///
-    /// ```
-    /// use recommend::{Fit, Interactions, RP3beta};
-    ///
-    /// let plays = Interactions::implicit([("ana", "dune"), ("ana", "alien"), ("ben", "dune")]);
-    /// let model = RP3beta::new().fit(&plays)?;
-    ///
-    /// assert_eq!(model.similar_items("dune", 5).unwrap()[0].item, &"alien");
-    /// assert!(model.similar_items("heat", 5).is_none());
-    /// # Ok::<(), recommend::RecommendError>(())
-    /// ```
-    pub fn similar_items<Q>(&self, item: &Q, k: usize) -> Option<Vec<Recommendation<'_, I>>>
-    where
-        I: Borrow<Q>,
-        Q: Eq + Hash + ?Sized,
-    {
-        self.neighbors.similar(item, k)
-    }
 }
 
 impl<I: Clone + Eq + Hash> Recommend<I> for FittedRP3beta<I> {

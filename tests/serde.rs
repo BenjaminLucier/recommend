@@ -116,3 +116,48 @@ fn a_model_that_does_not_fit_together_is_refused() {
     let next = json!({"transitions": transitions, "recency": recency});
     assert_refused::<FittedNextItem<char>>(next, "the recency is out of range");
 }
+
+#[test]
+fn a_big_als_model_ranks_the_same_after_loading() {
+    // Enough items that rankings score the longest factors first, which loading has to set up.
+    let pairs = (0..2_000_u32)
+        .flat_map(|user| (0..12_u32).map(move |step| (user, (user * 6 + step * 17) % 12_000)));
+    let data = Interactions::implicit(pairs);
+    let model = ALS::new().with_n_factors(8).fit(&data).unwrap();
+    let saved = serde_json::to_vec(&model).unwrap();
+    let loaded: FittedALS<u32> = serde_json::from_slice(&saved).unwrap();
+    for history in [vec![], vec![6, 23], vec![11_994]] {
+        let items = |model: &FittedALS<u32>| -> Vec<u32> {
+            model.rank(&history).take(100).map(|r| *r.item).collect()
+        };
+        assert_eq!(items(&loaded), items(&model));
+    }
+}
+
+#[test]
+fn settings_come_back_and_missing_ones_are_the_defaults() {
+    let als = ALS::new().with_l2(0.01).with_seed(7);
+    let saved = serde_json::to_string(&als).unwrap();
+    assert_eq!(serde_json::from_str::<ALS>(&saved).unwrap(), als);
+    let rp3: RP3beta = serde_json::from_value(json!({"beta": 1.0})).unwrap();
+    assert_eq!(rp3, RP3beta::new().with_beta(1.0));
+    let error = serde_json::from_value::<EASE>(json!({"lambda": 1.0})).unwrap_err();
+    assert!(
+        error.to_string().contains("unknown field `lambda`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn reports_can_be_saved() {
+    let data = data();
+    let model = Popularity::new().fit(&data).unwrap();
+    let (train, test) = data.split_last(1);
+    let report = recommend::evaluate(&model, &train, &test, 2).unwrap();
+    let saved = serde_json::to_value(report).unwrap();
+    assert_eq!(saved["k"], 2);
+    assert_eq!(
+        serde_json::from_value::<recommend::RankingReport>(saved).unwrap(),
+        report
+    );
+}

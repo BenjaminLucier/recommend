@@ -1,10 +1,9 @@
-use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use crate::ids::Ids;
-use crate::scored::{Scored, keep_best, named, ranking};
-use crate::{Interactions, Ranking, Recommendation};
+use crate::scored::{Scored, keep_best, ranking};
+use crate::{Interactions, Ranking};
 
 /// Each item's nearest neighbours, as [`ItemKNN`](crate::ItemKNN) and
 /// [`RP3beta`](crate::RP3beta) learn them. An item's score is the sum of its similarities to the
@@ -106,17 +105,6 @@ impl<I: Clone> ItemNeighbors<I> {
 }
 
 impl<I: Clone + Eq + Hash> ItemNeighbors<I> {
-    /// The `k` items most similar to this one, best first, or `None` if it is unknown.
-    pub(crate) fn similar<Q>(&self, item: &Q, k: usize) -> Option<Vec<Recommendation<'_, I>>>
-    where
-        I: Borrow<Q>,
-        Q: Eq + Hash + ?Sized,
-    {
-        let neighbors = &self.neighbors[self.items.find(item)?];
-        let named = |&scored| named(scored, self.items.as_slice());
-        Some(neighbors.iter().take(k).map(named).collect())
-    }
-
     pub(crate) fn rank(&self, history: &[I]) -> Ranking<'_, I> {
         let scores = self.scores(history);
         let candidates = scores

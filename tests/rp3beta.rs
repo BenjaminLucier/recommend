@@ -52,10 +52,6 @@ fn scores_match_scipy() {
         &[('b', 0.144_338), ('a', 0.125)],
     );
     assert_ranked(&model.recommend(&['a', 'b'], 10), &[('c', 0.206_239)]);
-    assert_ranked(
-        &model.similar_items(&'a', 10).unwrap(),
-        &[('b', 0.144_338), ('c', 0.088_388)],
-    );
 }
 
 #[test]

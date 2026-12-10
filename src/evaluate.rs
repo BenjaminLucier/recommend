@@ -311,6 +311,7 @@ fn discount(rank: usize) -> f64 {
 ///
 /// Libraries define these metrics differently, so compare scores only with the same definitions.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct RankingReport {
     /// How many items were recommended to each user.
@@ -451,6 +452,7 @@ where
 ///
 /// Both are averages over ratings, so people who rate a lot count for more.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct RatingReport {
     /// Root mean squared error: how far off a prediction is, with big misses counting for more.

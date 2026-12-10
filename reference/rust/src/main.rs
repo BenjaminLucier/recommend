@@ -43,8 +43,7 @@ fn main() -> Result<()> {
             let config = ItemKNN::new().with_n_neighbors(setting.parse()?);
             let model = run(&config, &train, &test, k, &folder.join("knn.bin"))?;
             let similar = train.items().iter().map(|item| {
-                let similar = model.similar_items(item, usize::MAX);
-                (*item, similar.expect("the model knows every training item"))
+                (*item, model.rank(std::slice::from_ref(item)).collect::<Vec<_>>())
             });
             write(&folder.join("similar.bin"), similar)
         }
@@ -59,8 +58,7 @@ fn main() -> Result<()> {
                 .with_beta(beta.parse()?);
             let model = run(&config, &train, &test, k, &folder.join("rp3.bin"))?;
             let similar = train.items().iter().map(|item| {
-                let similar = model.similar_items(item, usize::MAX);
-                (*item, similar.expect("the model knows every training item"))
+                (*item, model.rank(std::slice::from_ref(item)).collect::<Vec<_>>())
             });
             write(&folder.join("similar-rp3.bin"), similar)
         }

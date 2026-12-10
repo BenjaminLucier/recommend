@@ -52,7 +52,12 @@ use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Result};
 /// assert_eq!(recommended[0].item, &"dune");
 /// # Ok::<(), recommend::RecommendError>(())
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default, deny_unknown_fields)
+)]
 pub struct EASE {
     l2: f64,
     max_items: usize,

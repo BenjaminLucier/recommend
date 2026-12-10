@@ -1,7 +1,11 @@
-//! Leaving items out and falling back to another model, with every model.
+//! Leaving items out, falling back to another model and sharing models, with every model.
+
+use std::sync::Arc;
+use std::thread;
 
 use recommend::{
-    ALS, EASE, Fit, Interactions, ItemKNN, NextItem, Popularity, RP3beta, Recommend, Recommendation,
+    ALS, Bias, BiasedMF, EASE, Fit, Interactions, ItemKNN, NextItem, Popularity, RP3beta,
+    Recommend, Recommendation,
 };
 
 /// a, b and c go together, a and b the most. d and e are a world of their own, and e is the more
@@ -120,4 +124,34 @@ fn borrowed_items_rank_as_owned_ones_do() {
     let owned: Vec<_> = model.rank(&["dune".to_string()]).collect();
     assert_eq!(borrowed, owned);
     assert_eq!(borrowed[0].item, "alien");
+}
+
+#[test]
+fn a_model_chosen_at_run_time_can_have_a_fallback() {
+    let data = data();
+    let chosen: Box<dyn Recommend<char>> = Box::new(ItemKNN::new().fit(&data).unwrap());
+    let popular = Popularity::new().fit(&data).unwrap();
+    let model = chosen.with_fallback(&popular);
+    assert_eq!(items(&model.recommend(&['d'], 3)), "eab");
+}
+
+#[test]
+fn models_can_be_shared_between_threads() {
+    fn shareable<T: Send + Sync>(_: &T) {}
+    let data = data();
+    let ratings = Interactions::explicit([(1, 'a', 5.0), (2, 'b', 3.0)]).unwrap();
+    shareable(&(
+        Popularity::new().fit(&data).unwrap(),
+        RP3beta::new().fit(&data).unwrap(),
+        ALS::new().with_n_factors(2).fit(&data).unwrap(),
+        EASE::new().with_l2(1.0).fit(&data).unwrap(),
+        NextItem::new().with_l2(1.0).fit(&data).unwrap(),
+        Bias::new().fit(&ratings).unwrap(),
+        BiasedMF::new().with_n_factors(2).fit(&ratings).unwrap(),
+    ));
+
+    let shared = Arc::new(ItemKNN::new().fit(&data).unwrap());
+    let other = Arc::clone(&shared);
+    let there = thread::spawn(move || items(&other.recommend(&['a'], 2)));
+    assert_eq!(there.join().unwrap(), items(&shared.recommend(&['a'], 2)));
 }

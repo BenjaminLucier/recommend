@@ -57,7 +57,12 @@ use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Result};
 /// assert_eq!(model.recommend(&["alien", "aliens"], 1)[0].item, &"alien 3");
 /// # Ok::<(), recommend::RecommendError>(())
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default, deny_unknown_fields)
+)]
 pub struct NextItem {
     l2: f64,
     decay: f64,

@@ -139,9 +139,15 @@
 //!   `filter` on it to leave out items, such as ones out of stock.
 //! - [`score`](Recommend::score) gives a model's scores for items from elsewhere, such as search
 //!   results, to put them in order.
+//! - A history of one item gives what goes with it, for a "more like this" list. For
+//!   [`ItemKNN`] and [`RP3beta`] these are the item's nearest neighbours, by similarity.
 //! - [`with_fallback`](Recommend::with_fallback) carries on with another model when the first has no
 //!   more, so newcomers get something too.
-//! - The `serde` feature saves fitted models and loads them again, in any format serde supports.
+//! - A reference, `Box` or `Arc` of a model recommends as the model does. So a model chosen at run
+//!   time, as a `Box<dyn Recommend<I>>`, can have a fallback, and an `Arc` can share one between
+//!   threads.
+//! - The `serde` feature saves fitted models, their settings and evaluation reports, and loads them
+//!   again, in any format serde supports.
 //!   Use a binary one for [`EASE`], whose weights are large. While this crate is `0.0.x`, load a
 //!   model with the version that saved it.
 
