@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
 
@@ -40,7 +40,8 @@ use crate::{Explicit, Interactions, Predict, Recommend, RecommendError, Recommen
 /// let report = evaluate(&model, &train, &test, 10)?;
 /// assert_eq!(
 ///     report.to_string(),
-///     "recall@10 1.000, hit rate@10 1.000, NDCG@10 1.000 (2 users, 0 skipped)"
+///     "recall@10 1.000, hit rate@10 1.000, NDCG@10 1.000, 2 items recommended, \
+///      popularity 0.667 (2 users, 0 skipped)"
 /// );
 /// # Ok::<(), recommend::RecommendError>(())
 /// ```
@@ -207,6 +208,12 @@ where
     I: Clone + Eq + Hash + Sync + 'a,
 {
     at_least_one("k", k)?;
+    // The share of training users who chose each item.
+    let n_train_users = as_f64(train.n_users());
+    let popularity: HashMap<&I, f64> = (train.items().iter())
+        .zip(train.users_by_item())
+        .map(|(item, users)| (item, as_f64(users.len()) / n_train_users))
+        .collect();
     let score = |user: &U| {
         let history: Vec<I> = train.history(user).into_iter().flatten().cloned().collect();
         let next: Vec<&I> = test.history(user).into_iter().flatten().collect();
@@ -217,32 +224,46 @@ where
 
         let n_relevant = relevant.len();
         let mut gain = 0.0;
-        for (rank, recommendation) in list(&history).iter().take(k).enumerate() {
+        let mut items = Vec::with_capacity(k);
+        for (rank, recommendation) in list(&history).into_iter().take(k).enumerate() {
             // Removing it means an item recommended twice is only found once.
             if relevant.remove(recommendation.item) {
                 gain += discount(rank);
             }
+            items.push(recommendation.item);
         }
         let n_found = n_relevant - relevant.len();
-        Some([
+        let scores = [
             as_f64(n_found) / as_f64(n_relevant),
             if n_found > 0 { 1.0 } else { 0.0 },
             gain / (0..k.min(n_relevant)).map(discount).sum::<f64>(),
-        ])
+        ];
+        Some((scores, items))
     };
     // Collected in user order before adding up, so the number of cores changes nothing.
-    let scores: Vec<[f64; 3]> = test.users().par_iter().filter_map(score).collect();
+    let lists: Vec<([f64; 3], Vec<&I>)> = test.users().par_iter().filter_map(score).collect();
 
-    if scores.is_empty() {
+    if lists.is_empty() {
         return Err(RecommendError::NothingToEvaluate);
     }
-    let n_users = scores.len();
-    let mean = |metric: usize| scores.iter().map(|s| s[metric]).sum::<f64>() / as_f64(n_users);
+    let n_users = lists.len();
+    let mean = |metric: usize| lists.iter().map(|s| s.0[metric]).sum::<f64>() / as_f64(n_users);
+    let recommended = || lists.iter().flat_map(|(_, items)| items.iter().copied());
+    let n_slots = recommended().count();
+    let total: f64 = recommended()
+        .map(|item| popularity.get(item).copied().unwrap_or(0.0))
+        .sum();
     Ok(RankingReport {
         k,
         recall: mean(0),
         hit_rate: mean(1),
         ndcg: mean(2),
+        n_recommended: recommended().collect::<HashSet<_>>().len(),
+        popularity: if n_slots == 0 {
+            0.0
+        } else {
+            total / as_f64(n_slots)
+        },
         n_users,
         n_skipped: test.n_users() - n_users,
     })
@@ -274,6 +295,17 @@ pub struct RankingReport {
     /// An item found at rank `r`, counting from 1, is worth `1 / log2(r + 1)`. The total is divided
     /// by the best possible one, so 1 means the list couldn't be better.
     pub ndcg: f64,
+    /// How many different items were recommended to at least one of the users scored.
+    ///
+    /// Out of the items in `train`, it is how much of the catalogue a model reaches. A model that
+    /// recommends the same few hits to everyone reaches little of it.
+    pub n_recommended: usize,
+    /// How popular the recommended items were: the share of users in `train` who chose each one,
+    /// averaged over every item recommended to the users scored. 0 if nothing was recommended.
+    ///
+    /// Lower means less obvious recommendations. It is always 0 from [`evaluate_new_items`], as
+    /// nobody in `train` chose a new item.
+    pub popularity: f64,
     /// How many users were scored.
     pub n_users: usize,
     /// How many users in the test data were not.
@@ -287,12 +319,15 @@ impl fmt::Display for RankingReport {
             recall,
             hit_rate,
             ndcg,
+            n_recommended,
+            popularity,
             n_users,
             n_skipped,
         } = self;
         write!(
             f,
-            "recall@{k} {recall:.3}, hit rate@{k} {hit_rate:.3}, NDCG@{k} {ndcg:.3} \
+            "recall@{k} {recall:.3}, hit rate@{k} {hit_rate:.3}, NDCG@{k} {ndcg:.3}, \
+             {n_recommended} items recommended, popularity {popularity:.3} \
              ({n_users} users, {n_skipped} skipped)"
         )
     }

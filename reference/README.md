@@ -24,7 +24,8 @@ It fails if any of these differ by more than 1e-9, 1e-5 for `EASE`'s scores, or
 - each user's scores for new items, fitted from start to finish in NumPy, on ml-1m only, to 1e-4
 - `BiasedMF`'s predictions, fitted from start to finish in NumPy, on ml-1m only, to 1e-6
 - RMSE and MAE, from a separate NumPy version given the same predictions
-- recall and NDCG, from a separate NumPy version given the same recommendations
+- recall, NDCG, the number of items recommended and their popularity, from a separate NumPy
+  version given the same recommendations
 
 ## Results
 
@@ -32,25 +33,31 @@ recommend and implicit 0.7.3 on an Apple M4 Max, 8 December 2026. Top 10, with e
 settings. `EASE` and `ALS` fit on every core, and everything else uses one thread. Peak memory is the
 whole process, data included.
 
-| dataset | model | recall@10 | NDCG@10 | fit | recommend, per user | peak memory |
-| --- | --- | --- | --- | --- | --- | --- |
-| ml-1m | `Popularity` | 0.0419 | 0.0754 | | | |
-| | `ItemKNN` | 0.0681 | 0.0987 | 0.12 s | 34 µs | 37 MB |
-| | implicit's kNN | 0.0681 | 0.0987 | 0.14 s | 20 µs | 102 MB |
-| | `EASE` | 0.0871 | 0.1115 | 0.29 s | 59 µs | 374 MB |
-| | `RP3beta` | 0.0678 | 0.1011 | 0.22 s | 113 µs | 50 MB |
-| | `ALS` | 0.0763 | 0.0932 | 0.18 s | 60 µs | 58 MB |
-| ml-20m | `Popularity` | 0.0560 | 0.0647 | | | |
-| | `ItemKNN` | 0.0881 | 0.0974 | 2.06 s | 28 µs | 511 MB |
-| | implicit's kNN | 0.0881 | 0.0974 | 2.26 s | 19 µs | 614 MB |
-| | `EASE` | 0.1083 | 0.1171 | 14.89 s | 278 µs | 7,555 MB |
-| | `RP3beta` | 0.0874 | 0.0947 | 2.81 s | 84 µs | 693 MB |
-| | `ALS` | 0.0948 | 0.0991 | 3.93 s | 185 µs | 818 MB |
-| gowalla | `Popularity` | 0.0091 | 0.0076 | | | |
-| | `ItemKNN` | 0.0134 | 0.0111 | 5.12 s | 52 µs | 817 MB |
-| | implicit's kNN | 0.0133 | 0.0113 | 9.30 s | 28 µs | 1,169 MB |
-| | `RP3beta` | 0.0195 | 0.0154 | 15.10 s | 161 µs | 2,261 MB |
-| | `ALS` | 0.0314 | 0.0306 | 9.68 s | 12,833 µs | 1,936 MB |
+| dataset | model | recall@10 | NDCG@10 | items | popularity | fit | recommend, per user | peak memory |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ml-1m | `Popularity` | 0.0419 | 0.0754 | 85 | 0.3258 | | | |
+| | `ItemKNN` | 0.0681 | 0.0987 | 521 | 0.2562 | 0.13 s | 34 µs | 46 MB |
+| | implicit's kNN | 0.0681 | 0.0987 | 522 | 0.2562 | 0.14 s | 19 µs | 103 MB |
+| | `EASE` | 0.0871 | 0.1115 | 787 | 0.1944 | 0.26 s | 60 µs | 372 MB |
+| | `RP3beta` | 0.0678 | 0.1011 | 338 | 0.2842 | 0.19 s | 103 µs | 52 MB |
+| | `ALS` | 0.0763 | 0.0932 | 1,206 | 0.1493 | 0.18 s | 60 µs | 77 MB |
+| ml-20m | `Popularity` | 0.0560 | 0.0647 | 126 | 0.2683 | | | |
+| | `ItemKNN` | 0.0881 | 0.0974 | 2,943 | 0.1796 | 2.36 s | 30 µs | 679 MB |
+| | implicit's kNN | 0.0881 | 0.0974 | 2,908 | 0.1796 | 2.17 s | 19 µs | 617 MB |
+| | `EASE` | 0.1083 | 0.1171 | 2,497 | 0.1341 | 14.96 s | 280 µs | 7,921 MB |
+| | `RP3beta` | 0.0874 | 0.0947 | 1,928 | 0.2038 | 3.20 s | 92 µs | 697 MB |
+| | `ALS` | 0.0948 | 0.0991 | 1,945 | 0.1153 | 4.47 s | 189 µs | 1,086 MB |
+| gowalla | `Popularity` | 0.0091 | 0.0076 | 24 | 0.0172 | | | |
+| | `ItemKNN` | 0.0134 | 0.0111 | 156,827 | 0.0002 | 6.51 s | 55 µs | 824 MB |
+| | implicit's kNN | 0.0133 | 0.0113 | 165,940 | 0.0002 | 9.87 s | 31 µs | 1,171 MB |
+| | `RP3beta` | 0.0195 | 0.0154 | 219,155 | 0.0002 | 17.26 s | 171 µs | 2,325 MB |
+| | `ALS` | 0.0314 | 0.0306 | 2,547 | 0.0052 | 10.44 s | 12,920 µs | 1,865 MB |
+
+Items is how many different items were recommended to the users scored, and popularity the share
+of training users who chose a recommended item, on average, as `evaluate` reports them. On gowalla
+the kNNs spread out over places almost nobody visited, while `ALS` keeps to places about 25 times as
+popular, and finds twice as much: people mostly go back to popular places. That is also why
+`RP3beta` does best there with a `beta` of 0.
 
 `EASE` isn't run on gowalla, which has far too many items for it.
 

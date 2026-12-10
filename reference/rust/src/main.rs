@@ -285,12 +285,14 @@ fn json(report: &RankingReport) -> String {
     let RankingReport {
         recall,
         ndcg,
+        n_recommended,
+        popularity,
         n_users,
         n_skipped,
         ..
     } = report;
     format!(
-        "{{\"recall\": {recall}, \"ndcg\": {ndcg}, \"n_users\": {n_users}, \
-         \"n_skipped\": {n_skipped}}}"
+        "{{\"recall\": {recall}, \"ndcg\": {ndcg}, \"n_recommended\": {n_recommended}, \
+         \"popularity\": {popularity}, \"n_users\": {n_users}, \"n_skipped\": {n_skipped}}}"
     )
 }
