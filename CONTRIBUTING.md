@@ -16,7 +16,15 @@ You need Rust 1.88 or newer. `cargo test` builds and tests everything.
 
 With [just](https://just.systems/), `just check` runs the checks below, apart from the semver check.
 It needs [cargo-nextest](https://nexte.st/),
-[cargo-deny](https://embarkstudios.github.io/cargo-deny/) and [zizmor](https://docs.zizmor.sh/).
+[cargo-deny](https://embarkstudios.github.io/cargo-deny/), [zizmor](https://docs.zizmor.sh/) and,
+for the book, [mdBook](https://rust-lang.github.io/mdBook/) with its Mermaid and KaTeX
+preprocessors:
+
+```sh
+cargo install mdbook mdbook-mermaid mdbook-katex
+```
+
+`mdbook serve docs --open` previews the book with live reload.
 
 ## Checks
 
@@ -31,14 +39,18 @@ RUSTDOCFLAGS="--cfg docsrs -D warnings" cargo +nightly doc --no-deps --all-featu
 cargo semver-checks check-release
 cargo publish --dry-run --locked
 cargo deny --locked check
+mdbook build docs
+cargo run --all-features --example <each example>
 ```
 
 Tests run on Linux, macOS and Windows. zizmor checks `.github/workflows/`.
 
 ## How the code is organised
 
-- [`spec/`](spec/README.md) says how each feature behaves. A change in behaviour changes its page in
-  the same PR.
+- [`docs/`](docs/src/README.md) is the book: how to use the crate and why it works as it does. Code
+  shown in it lives in `examples/`, where each example asserts what the page says.
+- [`spec/`](spec/README.md) says how each feature behaves. A change in behaviour changes its page, and
+  the book, in the same PR.
 - Tests live in `tests/` and use only the public API.
 - [`reference/`](reference/README.md) checks and times the models on real data. CI doesn't run it.
 
