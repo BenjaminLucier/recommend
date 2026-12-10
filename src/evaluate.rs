@@ -375,12 +375,14 @@ impl fmt::Display for RankingReport {
             n_users,
             n_skipped,
         } = self;
+        let items = if *n_recommended == 1 { "item" } else { "items" };
+        let users = if *n_users == 1 { "user" } else { "users" };
         write!(
             f,
             "recall@{k} {recall:.3}, hit rate@{k} {hit_rate:.3}, NDCG@{k} {ndcg:.3}, \
-             {n_recommended} items recommended, popularity {popularity:.3}, \
+             {n_recommended} {items} recommended, popularity {popularity:.3}, \
              novelty {novelty:.2} bits, concentration {concentration:.3} \
-             ({n_users} users, {n_skipped} skipped)"
+             ({n_users} {users}, {n_skipped} skipped)"
         )
     }
 }

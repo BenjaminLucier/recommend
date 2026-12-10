@@ -195,3 +195,14 @@ fn nothing_recommended_has_no_popularity() {
     assert_close(report.novelty, 0.0);
     assert_close(report.concentration, 0.0);
 }
+
+#[test]
+fn a_report_of_one_says_so() {
+    let test = Interactions::implicit([(1, 'b')]);
+    let report = evaluate(&Fixed(&['b']), &train(), &test, 1).unwrap();
+    let shown = report.to_string();
+    assert!(
+        shown.contains(", 1 item recommended,") && shown.contains("(1 user, "),
+        "{shown}"
+    );
+}
