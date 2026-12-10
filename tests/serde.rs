@@ -149,6 +149,23 @@ fn settings_come_back_and_missing_ones_are_the_defaults() {
 }
 
 #[test]
+fn ratings_settings_come_back_and_missing_ones_are_the_defaults() {
+    let bias = Bias::new().with_l2(3.0);
+    let saved = serde_json::to_string(&bias).unwrap();
+    assert_eq!(serde_json::from_str::<Bias>(&saved).unwrap(), bias);
+    let mf = BiasedMF::new().with_n_factors(4).with_seed(7);
+    let saved = serde_json::to_string(&mf).unwrap();
+    assert_eq!(serde_json::from_str::<BiasedMF>(&saved).unwrap(), mf);
+    let mf: BiasedMF = serde_json::from_value(json!({"n_factors": 4})).unwrap();
+    assert_eq!(mf, BiasedMF::new().with_n_factors(4));
+    let error = serde_json::from_value::<Bias>(json!({"lamda": 1.0})).unwrap_err();
+    assert!(
+        error.to_string().contains("unknown field `lamda`"),
+        "{error}"
+    );
+}
+
+#[test]
 fn reports_can_be_saved() {
     let data = data();
     let model = Popularity::new().fit(&data).unwrap();
@@ -158,6 +175,21 @@ fn reports_can_be_saved() {
     assert_eq!(saved["k"], 2);
     assert_eq!(
         serde_json::from_value::<recommend::RankingReport>(saved).unwrap(),
+        report
+    );
+}
+
+#[test]
+fn rating_reports_can_be_saved() {
+    let ratings = [(1, 'a', 5.0), (1, 'b', 3.0), (2, 'a', 4.0), (2, 'b', 2.0)];
+    let data = Interactions::explicit(ratings).unwrap();
+    let (train, test) = data.split_last(1);
+    let model = Bias::new().fit(&train).unwrap();
+    let report = recommend::evaluate_ratings(&model, &train, &test).unwrap();
+    let saved = serde_json::to_value(report).unwrap();
+    assert_eq!(saved["n_ratings"], 2);
+    assert_eq!(
+        serde_json::from_value::<recommend::RatingReport>(saved).unwrap(),
         report
     );
 }
