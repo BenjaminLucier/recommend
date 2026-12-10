@@ -1,3 +1,4 @@
+use crate::format::Format;
 use std::hash::Hash;
 
 use crate::check::{not_empty, positive};
@@ -87,6 +88,7 @@ impl<U, I: Clone> Fit<Interactions<U, I, Explicit>> for Bias {
             }
         }
         Ok(FittedBias {
+            format: Format,
             items: data.item_ids().clone(),
             biases: items,
             scale,
@@ -112,6 +114,12 @@ fn bias(ratings: &[(usize, f64)], others: &[f64], mean: f64, l2: f64) -> f64 {
     )
 )]
 pub struct FittedBias<I> {
+    /// The version of the saved format.
+    #[cfg_attr(
+        not(feature = "serde"),
+        expect(dead_code, reason = "only saving and loading read it")
+    )]
+    format: Format,
     items: Ids<I>,
     biases: Vec<f64>,
     scale: Scale,
@@ -123,6 +131,7 @@ pub struct FittedBias<I> {
 #[derive(serde::Deserialize)]
 #[serde(bound = "I: serde::Deserialize<'de> + Clone + Eq + Hash")]
 struct SavedBias<I> {
+    format: Format,
     items: Ids<I>,
     biases: Vec<f64>,
     scale: Scale,
@@ -138,6 +147,7 @@ impl<I> TryFrom<SavedBias<I>> for FittedBias<I> {
             return Err("the biases don't match the items");
         }
         Ok(Self {
+            format: saved.format,
             items: saved.items,
             biases: saved.biases,
             scale: saved.scale,

@@ -3,8 +3,8 @@
 
 use recommend::{
     ALS, Bias, BiasedMF, EASE, Fit, FittedALS, FittedBias, FittedBiasedMF, FittedEASE,
-    FittedItemKNN, FittedNextItem, Interactions, ItemKNN, NextItem, Popularity, Predict, RP3beta,
-    Recommend,
+    FittedItemKNN, FittedNextItem, FittedPopularity, Interactions, ItemKNN, NextItem, Popularity,
+    Predict, RP3beta, Recommend,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -79,22 +79,31 @@ fn assert_refused<M: DeserializeOwned>(saved: Value, reason: &str) {
     assert!(error.to_string().contains(reason), "{error}");
 }
 
+/// A saved model in the current format.
+fn saved(mut model: Value) -> Value {
+    model["format"] = json!(1);
+    model
+}
+
 #[test]
 fn a_model_that_does_not_fit_together_is_refused() {
+    let ease = |weights| saved(json!({"weights": weights}));
     let reason = "an id appears twice";
-    assert_refused::<FittedEASE<char>>(
-        json!({"items": ["a", "a"], "weights": [0, 0, 0, 0]}),
-        reason,
-    );
+    let weights = json!({"items": ["a", "a"], "weights": [0, 0, 0, 0]});
+    assert_refused::<FittedEASE<char>>(ease(weights), reason);
     let reason = "the weights don't match the items";
-    assert_refused::<FittedEASE<char>>(json!({"items": ["a", "b"], "weights": [0, 0]}), reason);
+    let weights = json!({"items": ["a", "b"], "weights": [0, 0]});
+    assert_refused::<FittedEASE<char>>(ease(weights), reason);
+    let knn = |neighbors| saved(json!({"neighbors": neighbors}));
     let reason = "the neighbours don't match the items";
-    assert_refused::<FittedItemKNN<char>>(json!({"items": ["a"], "neighbors": []}), reason);
+    let none = json!({"items": ["a"], "neighbors": []});
+    assert_refused::<FittedItemKNN<char>>(knn(none), reason);
     let unknown = json!({"items": ["a"], "neighbors": [[{"item": 1, "score": 1.0}]]});
-    assert_refused::<FittedItemKNN<char>>(unknown, reason);
+    assert_refused::<FittedItemKNN<char>>(knn(unknown), reason);
     let als = |width, rows: Value| {
         let penalty = json!({"l2": 1.0, "unobserved_weight": 1.0});
-        json!({"items": ["a"], "factors": {"width": width, "rows": rows, "penalty": penalty}})
+        let factors = json!({"width": width, "rows": rows, "penalty": penalty});
+        saved(json!({"items": ["a"], "factors": factors}))
     };
     let reason = "the factors don't come in whole rows";
     assert_refused::<FittedALS<char>>(als(0, json!([1.0])), reason);
@@ -102,19 +111,35 @@ fn a_model_that_does_not_fit_together_is_refused() {
     let reason = "the factors don't match the items";
     assert_refused::<FittedALS<char>>(als(1, json!([1.0, 1.0])), reason);
     let scale = json!({"mean": 3.0, "lowest": 1.0, "highest": 5.0});
-    let bias = json!({"items": ["a"], "biases": [], "scale": scale, "l2": 1.0});
+    let bias = saved(json!({"items": ["a"], "biases": [], "scale": scale, "l2": 1.0}));
     assert_refused::<FittedBias<char>>(bias, "the biases don't match the items");
     let side = json!({"width": 2, "rows": [1.0]});
-    let mf = json!({"items": ["a"], "side": side, "scale": scale, "l2": 1.0});
+    let mf = saved(json!({"items": ["a"], "side": side, "scale": scale, "l2": 1.0}));
     assert_refused::<FittedBiasedMF<char>>(mf, "the factors don't match the items");
+    let next =
+        |recency, transitions| saved(json!({"transitions": transitions, "recency": recency}));
     let recency = json!({"ratio": 0.5, "window": 2});
     let transitions = json!({"items": ["a", "b"], "weights": [0, 0]});
-    let next = json!({"transitions": transitions, "recency": recency});
-    assert_refused::<FittedNextItem<char>>(next, "the weights don't match the items");
+    let reason = "the weights don't match the items";
+    assert_refused::<FittedNextItem<char>>(next(recency, transitions), reason);
     let recency = json!({"ratio": 1.5, "window": 2});
     let transitions = json!({"items": ["a"], "weights": [0]});
-    let next = json!({"transitions": transitions, "recency": recency});
-    assert_refused::<FittedNextItem<char>>(next, "the recency is out of range");
+    let reason = "the recency is out of range";
+    assert_refused::<FittedNextItem<char>>(next(recency, transitions), reason);
+}
+
+#[test]
+fn a_model_saved_in_another_format_is_refused() {
+    let model = serde_json::to_value(Popularity::new().fit(&data()).unwrap()).unwrap();
+    assert_eq!(model["format"], 1);
+    let mut newer = model.clone();
+    newer["format"] = json!(2);
+    let reason = "the model was saved in format 2, and this version of recommend reads format 1";
+    assert_refused::<FittedPopularity<String>>(newer, reason);
+    // Models saved before formats were numbered, by 0.0.12 and earlier.
+    let mut unnumbered = model;
+    unnumbered.as_object_mut().unwrap().remove("format");
+    assert_refused::<FittedPopularity<String>>(unnumbered, "missing field `format`");
 }
 
 #[test]

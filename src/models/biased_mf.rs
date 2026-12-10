@@ -1,3 +1,4 @@
+use crate::format::Format;
 use std::hash::Hash;
 
 use faer::Mat;
@@ -138,6 +139,7 @@ impl<U, I: Clone> Fit<Interactions<U, I, Explicit>> for BiasedMF {
             })?;
         }
         Ok(FittedBiasedMF {
+            format: Format,
             items: data.item_ids().clone(),
             side: items,
             scale,
@@ -222,6 +224,12 @@ impl Side {
     )
 )]
 pub struct FittedBiasedMF<I> {
+    /// The version of the saved format.
+    #[cfg_attr(
+        not(feature = "serde"),
+        expect(dead_code, reason = "only saving and loading read it")
+    )]
+    format: Format,
     items: Ids<I>,
     side: Side,
     scale: Scale,
@@ -233,6 +241,7 @@ pub struct FittedBiasedMF<I> {
 #[derive(serde::Deserialize)]
 #[serde(bound = "I: serde::Deserialize<'de> + Clone + Eq + Hash")]
 struct SavedBiasedMF<I> {
+    format: Format,
     items: Ids<I>,
     side: Side,
     scale: Scale,
@@ -249,6 +258,7 @@ impl<I> TryFrom<SavedBiasedMF<I>> for FittedBiasedMF<I> {
             return Err("the factors don't match the items");
         }
         Ok(Self {
+            format: saved.format,
             items: saved.items,
             side: saved.side,
             scale: saved.scale,

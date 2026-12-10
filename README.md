@@ -49,7 +49,7 @@ For production:
 - **`with_fallback`** carries on with another model when the first has no more, so newcomers get
   something too.
 - **The `serde` feature** saves fitted models, their settings and evaluation reports, and loads
-  them again.
+  them again. A saved model keeps loading in later versions.
 
 Models work from a history of items or ratings, not a user id. New users and today's activity work
 without fitting again.

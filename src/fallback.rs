@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::hash::Hash;
 use std::iter;
 
+use crate::format::Format;
 use crate::{Ranking, Recommend};
 
 /// A model that another takes over from when it has no more to suggest, from
@@ -9,13 +10,23 @@ use crate::{Ranking, Recommend};
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct WithFallback<M, F> {
+    /// The version of the saved format.
+    #[cfg_attr(
+        not(feature = "serde"),
+        expect(dead_code, reason = "only saving and loading read it")
+    )]
+    format: Format,
     model: M,
     fallback: F,
 }
 
 impl<M, F> WithFallback<M, F> {
     pub(crate) fn new(model: M, fallback: F) -> Self {
-        Self { model, fallback }
+        Self {
+            format: Format,
+            model,
+            fallback,
+        }
     }
 }
 

@@ -1,3 +1,4 @@
+use crate::format::Format;
 use std::hash::Hash;
 
 use faer::linalg::matmul::matmul;
@@ -382,6 +383,12 @@ impl Factors {
     )
 )]
 pub struct FittedALS<I> {
+    /// The version of the saved format.
+    #[cfg_attr(
+        not(feature = "serde"),
+        expect(dead_code, reason = "only saving and loading read it")
+    )]
+    format: Format,
     items: Ids<I>,
     factors: Factors,
     /// Follows from the factors, for big catalogues only.
@@ -394,6 +401,8 @@ pub struct FittedALS<I> {
 #[derive(serde::Deserialize)]
 #[serde(bound = "I: serde::Deserialize<'de> + Clone + Eq + Hash")]
 struct SavedALS<I> {
+    #[expect(dead_code, reason = "loading checks it")]
+    format: Format,
     items: Ids<I>,
     factors: Factors,
 }
@@ -529,6 +538,7 @@ impl<I> FittedALS<I> {
         let big = factors.n_rows() >= LONGEST_FIRST_FROM;
         let longest_first = big.then(|| LongestFirst::new(&factors.rows, factors.width));
         Self {
+            format: Format,
             items,
             factors,
             longest_first,
