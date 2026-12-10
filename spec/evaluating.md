@@ -10,8 +10,8 @@ Check whether a model finds the items people went on to choose.
 Split the rows by time, fit on the past, and compare the model's top k for each user with what they
 chose next. Splitting the rows at one moment is the cleanest test. Holding out each user's last
 items, with `split_last`, is the common alternative. The report has recall, hit rate, NDCG, how
-many different items were recommended, how popular they were, and how many users were scored and
-skipped.
+many different items were recommended, how popular and how novel they were, how unevenly
+recommendations were spread over the catalogue, and how many users were scored and skipped.
 
 New items, which aren't in the training data, have their own function, and so does the very next item, for models where order matters. The first compares the model's k best
 new items with the new ones each user went on to choose.
@@ -28,7 +28,12 @@ new items with the new ones each user went on to choose.
 - The number of items recommended counts each item once, however many users it was recommended to.
 - An item's popularity is the share of training users who chose it. The report's popularity is the
   average over every recommendation, not over users, and it is 0 if nothing was recommended.
-- Only the lists of users who were scored count towards either.
+- Novelty is `-log2` of an item's popularity, in bits, averaged the same way. An item nobody in
+  training chose counts as if one user had, so it stays finite.
+- Concentration is the Gini index of how many times each item was recommended, over the training
+  items (the new items in the test data, for new items) and anything else recommended. Items never
+  recommended count as 0. It is 0 when all are recommended equally, 1 when one item gets everything.
+- Only the lists of users who were scored count towards these.
 - Users with no history or no relevant items are skipped and counted.
 - It uses every core, and the result is the same however many there are.
 - If every user is skipped, it is an error, not a score of 0.
@@ -43,8 +48,12 @@ once, at the end.
 - A tuning function would only wrap a few lines of plain Rust and hide which split it used.
 - Choosing the best of many settings on the test data makes the result look better than it is.
 - Accuracy alone can't tell a model that recommends the same hits to everyone from one that finds
-  each person something less obvious. The number of items and their popularity can. On ml-1m,
-  `ALS` reaches 1,206 films with an average popularity of 0.15, and `RP3beta` 338 with 0.28.
+  each person something less obvious. The number of items, novelty and concentration can. On ml-1m,
+  `ALS` reaches 1,206 films with 3.09 bits of novelty and a concentration of 0.89, and `RP3beta`
+  338 with 1.88 and 0.99.
+- The number of items counts one recommendation the same as thousands. Concentration doesn't.
+- Serendipity, diversity and surprise are left out. Serendipity has no agreed definition, and the
+  other two need a distance between items, which interactions don't give.
 - Models always rank everything they know. Ranking a small random sample is faster, but can put a
   worse model ahead.
 - There is no random split, because it lets the model learn from the future.

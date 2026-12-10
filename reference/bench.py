@@ -71,19 +71,32 @@ def metrics(
 
 
 def breadth(
-    users: np.ndarray, items: np.ndarray, relevant: csr_matrix, popularity: np.ndarray
-) -> tuple[int, float]:
-    """How many different items the users scored were recommended, and how popular those
-    recommendations were on average, written separately from evaluate."""
-    scored = np.diff(relevant.indptr)[users] > 0
-    items = items[scored]
-    return len(np.unique(items)), float(popularity[items].mean()) if len(items) else 0.0
+    users: np.ndarray, items: np.ndarray, relevant: csr_matrix, chosen: tuple[np.ndarray, int]
+) -> dict[str, float]:
+    """How many different items the users scored were recommended, how popular and novel those
+    recommendations were on average, and how unevenly they were spread over the catalogue as a
+    Gini index, written separately from evaluate."""
+    chosen_by, n_train_users = chosen
+    items = items[np.diff(relevant.indptr)[users] > 0]
+    share = chosen_by / n_train_users
+    counts = np.bincount(items, minlength=len(chosen_by))
+    ordered = np.sort(counts[(chosen_by > 0) | (counts > 0)])
+    n, total = len(ordered), ordered.sum()
+    weights = 2 * np.arange(1, n + 1) - n - 1
+    if len(items) == 0:
+        return {"n_recommended": 0, "popularity": 0.0, "novelty": 0.0, "concentration": 0.0}
+    return {
+        "n_recommended": int(np.count_nonzero(counts)),
+        "popularity": float(share[items].mean()),
+        "novelty": float(-np.log2(np.maximum(share[items], 1 / n_train_users)).mean()),
+        "concentration": float(weights @ ordered / ((n - 1) * total)) if n > 1 else 0.0,
+    }
 
 
-def item_popularity(histories: csr_matrix) -> np.ndarray:
-    """The share of users in training who chose each item."""
+def chosen_by(histories: csr_matrix) -> tuple[np.ndarray, int]:
+    """How many users in training chose each item, and how many users there are in training."""
     n_train_users = np.count_nonzero(np.diff(histories.indptr))
-    return np.bincount(histories.indices, minlength=histories.shape[1]) / n_train_users
+    return np.bincount(histories.indices, minlength=histories.shape[1]), n_train_users
 
 
 def relevant_items(train: np.ndarray, test: np.ndarray, shape: tuple[int, int]) -> csr_matrix:
@@ -153,27 +166,30 @@ def check_rp3(
         (similar["score"], (similar["key"], similar["item"])), shape=(n_items, n_items)
     )
     expected = expected_scores(histories, matrix, users)
-    popularity = item_popularity(histories)
-    return similarity_gap, *check_model(folder / "rp3.bin", report, expected, relevant, popularity)
+    chosen = chosen_by(histories)
+    return similarity_gap, *check_model(folder / "rp3.bin", report, expected, relevant, chosen)
 
 
 def check_model(
-    path: Path, report: dict, expected: np.ndarray, relevant: csr_matrix, popularity: np.ndarray
+    path: Path,
+    report: dict,
+    expected: np.ndarray,
+    relevant: csr_matrix,
+    chosen: tuple[np.ndarray, int],
 ) -> tuple[float, float]:
     """The largest differences in the recommendations' scores, and in their recall, NDCG, number
-    of items and popularity."""
+    of items, popularity, novelty and concentration."""
     recommended = np.fromfile(path, RECORD)
     users = recommended["key"]
     score_gap = np.abs(top(users, recommended["score"], len(expected), K) - expected).max()
     starts = np.flatnonzero(np.diff(users, prepend=-1))
     ranks = np.arange(len(users)) - np.repeat(starts, np.diff(starts, append=len(users)))
     recall, ndcg = metrics(users, recommended["item"], ranks, relevant)
-    n_recommended, mean_popularity = breadth(users, recommended["item"], relevant, popularity)
+    ours = breadth(users, recommended["item"], relevant, chosen)
     metric_gap = max(
         abs(recall - report["recall"]),
         abs(ndcg - report["ndcg"]),
-        abs(n_recommended - report["n_recommended"]),
-        abs(mean_popularity - report["popularity"]),
+        *(abs(value - report[name]) for name, value in ours.items()),
     )
     return score_gap, metric_gap
 
@@ -191,7 +207,7 @@ def bench(name: str) -> None:
     pairs = np.unique(train, axis=0)
     histories = csr_matrix((np.ones(len(pairs)), pairs.T), shape=(n_users, n_items))
     relevant = relevant_items(train, test, (n_users, n_items))
-    popularity = item_popularity(histories)
+    chosen = chosen_by(histories)
     similar = np.fromfile(folder / "similar.bin", RECORD)
     theirs = np.load(folder / "implicit.npz")
 
@@ -208,25 +224,20 @@ def bench(name: str) -> None:
     expected = expected_scores(histories, matrix, theirs["users"])
     gaps = [
         similarity_gap,
-        *check_model(folder / "knn.bin", knn["report"], expected, relevant, popularity),
+        *check_model(folder / "knn.bin", knn["report"], expected, relevant, chosen),
     ]
     differ = max(gaps) > 1e-9
 
     rows, ranks = np.nonzero(theirs["items"] >= 0)
     their_users, their_items = theirs["users"][rows], theirs["items"][rows, ranks]
     implicit_recall, implicit_ndcg = metrics(their_users, their_items, ranks, relevant)
-    implicit_n, implicit_popularity = breadth(their_users, their_items, relevant, popularity)
+    implicit_breadth = breadth(their_users, their_items, relevant, chosen)
     results = [
         ("`Popularity`", knn["popularity"], None),
         ("`ItemKNN`", knn["report"], knn),
         (
             "implicit's kNN",
-            {
-                "recall": implicit_recall,
-                "ndcg": implicit_ndcg,
-                "n_recommended": implicit_n,
-                "popularity": implicit_popularity,
-            },
+            {"recall": implicit_recall, "ndcg": implicit_ndcg} | implicit_breadth,
             implicit,
         ),
     ]
@@ -246,7 +257,7 @@ def bench(name: str) -> None:
     if name in EASE_DATASETS:
         ease = run(binary, folder, str(K), "ease", str(L2))
         expected = expected_ease_scores(histories, theirs["users"])
-        gaps = check_model(folder / "ease.bin", ease["report"], expected, relevant, popularity)
+        gaps = check_model(folder / "ease.bin", ease["report"], expected, relevant, chosen)
         # Its weights are f32, so its scores are only that close.
         differ |= gaps[0] > 1e-5 or gaps[1] > 1e-9
         results.append(("`EASE`", ease["report"], ease))
@@ -271,16 +282,16 @@ def bench(name: str) -> None:
         _, first = np.unique(train[:, 1], return_index=True)
         appeared = train[np.sort(first), 1]
         expected = expected_als_scores(histories[:, appeared], theirs["users"])
-        gaps = check_model(folder / "als.bin", ours["report"], expected, relevant, popularity)
+        gaps = check_model(folder / "als.bin", ours["report"], expected, relevant, chosen)
         # It rounds to f32 after every step.
         differ |= gaps[0] > 1e-4 or gaps[1] > 1e-9
         print("ALS's largest differences: score {:.1e}, metric {:.1e}".format(*gaps))
 
     print(
-        "\n| model | recall@10 | NDCG@10 | items | popularity | fit | recommend, per user "
-        "| peak memory |"
+        "\n| model | recall@10 | NDCG@10 | items | novelty | concentration | fit "
+        "| recommend, per user | peak memory |"
     )
-    print("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for label, scores, usage in results:
         cells = ["", "", ""]
         if usage:
@@ -291,7 +302,8 @@ def bench(name: str) -> None:
             ]
         print(
             f"| {label} | {scores['recall']:.4f} | {scores['ndcg']:.4f} "
-            f"| {scores['n_recommended']:,} | {scores['popularity']:.4f} | {' | '.join(cells)} |"
+            f"| {scores['n_recommended']:,} | {scores['novelty']:.2f} "
+            f"| {scores['concentration']:.4f} | {' | '.join(cells)} |"
         )
 
     if differ:
