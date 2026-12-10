@@ -10,13 +10,14 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/BenjaminLucier/recommend"
 keywords = ["recommender", "recommendation", "machine-learning", "recsys", "ml"]
 categories = ["science", "algorithms"]
-# The package is the library, its tests, the README, the changelog and the licences.
+# The package is the library, its tests and examples, the README, the changelog and the licences.
 exclude = [
     "/.github",
     "/CODE_OF_CONDUCT.md",
     "/CONTRIBUTING.md",
     "/SECURITY.md",
     "/deny.toml",
+    "/docs",
     "/justfile",
     "/reference",
     "/release-plz.toml",
@@ -54,3 +55,7 @@ serde = ["dep:serde"]
 [dev-dependencies]
 # float_roundtrip: a model loaded from JSON saves to the same text, so old saves can be compared.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+
+[[example]]
+name = "saving"
+required-features = ["serde"]
