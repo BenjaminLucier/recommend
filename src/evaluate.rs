@@ -41,7 +41,7 @@ use crate::{Explicit, Interactions, Predict, Recommend, RecommendError, Recommen
 /// assert_eq!(
 ///     report.to_string(),
 ///     "recall@10 1.000, hit rate@10 1.000, NDCG@10 1.000, 2 items recommended, \
-///      popularity 0.667 (2 users, 0 skipped)"
+///      popularity 0.667, novelty 0.58 bits, concentration 0.000 (2 users, 0 skipped)"
 /// );
 /// # Ok::<(), recommend::RecommendError>(())
 /// ```
@@ -74,7 +74,7 @@ where
         let fresh = |item: &&I| known.contains(*item) && !history.contains(item);
         next.into_iter().filter(fresh).collect()
     };
-    score_lists(train, test, k, relevant, |history| {
+    score_lists(train, test, k, &known, relevant, |history| {
         model.recommend(history, k)
     })
 }
@@ -128,7 +128,7 @@ where
         let fresh = |item: &&I| known.contains(*item) && !history.contains(item);
         first.filter(fresh).into_iter().collect()
     };
-    score_lists(train, test, k, relevant, |history| {
+    score_lists(train, test, k, &known, relevant, |history| {
         model.recommend(history, k)
     })
 }
@@ -186,7 +186,12 @@ where
         let fresh = |item: &&I| !known.contains(*item) && !history.contains(item);
         next.into_iter().filter(fresh).collect()
     };
-    score_lists(train, test, k, relevant, |history| {
+    let new: HashSet<&I> = test
+        .items()
+        .iter()
+        .filter(|item| !known.contains(item))
+        .collect();
+    score_lists(train, test, k, &new, relevant, |history| {
         let ranking = model.rank(history);
         ranking
             .filter(|r| !known.contains(r.item))
@@ -196,10 +201,12 @@ where
 }
 
 /// Compares each user's list with their relevant items, picked from what they chose in `test`.
+/// `catalogue` is what the lists could come from, besides anything they do recommend.
 fn score_lists<'a, 'd, U, I>(
     train: &'d Interactions<U, I>,
     test: &'d Interactions<U, I>,
     k: usize,
+    catalogue: &HashSet<&'d I>,
     relevant: impl Fn(&[I], Vec<&'d I>) -> Vec<&'d I> + Sync,
     list: impl Fn(&[I]) -> Vec<Recommendation<'a, I>> + Sync,
 ) -> Result<RankingReport>
@@ -250,23 +257,48 @@ where
     let mean = |metric: usize| lists.iter().map(|s| s.0[metric]).sum::<f64>() / as_f64(n_users);
     let recommended = || lists.iter().flat_map(|(_, items)| items.iter().copied());
     let n_slots = recommended().count();
-    let total: f64 = recommended()
-        .map(|item| popularity.get(item).copied().unwrap_or(0.0))
-        .sum();
+    let share = |item| popularity.get(item).copied().unwrap_or(0.0);
+    let total: f64 = recommended().map(share).sum();
+    // An item nobody in `train` chose counts as if one user had, so its novelty is finite.
+    let bits = |item| -share(item).max(1.0 / n_train_users).log2();
+    let novelty: f64 = recommended().map(bits).sum();
+    let mut times: HashMap<&I, usize> = catalogue.iter().map(|&item| (item, 0)).collect();
+    for item in recommended() {
+        *times.entry(item).or_default() += 1;
+    }
+    let per_slot = |sum: f64| {
+        if n_slots == 0 {
+            0.0
+        } else {
+            sum / as_f64(n_slots)
+        }
+    };
     Ok(RankingReport {
         k,
         recall: mean(0),
         hit_rate: mean(1),
         ndcg: mean(2),
-        n_recommended: recommended().collect::<HashSet<_>>().len(),
-        popularity: if n_slots == 0 {
-            0.0
-        } else {
-            total / as_f64(n_slots)
-        },
+        n_recommended: times.values().filter(|&&n| n > 0).count(),
+        popularity: per_slot(total),
+        novelty: per_slot(novelty),
+        concentration: gini(times.into_values().collect()),
         n_users,
         n_skipped: test.n_users() - n_users,
     })
+}
+
+/// How unevenly these counts are spread: 0 if they are all the same, 1 if one has everything.
+fn gini(mut counts: Vec<usize>) -> f64 {
+    counts.sort_unstable();
+    let total: usize = counts.iter().sum();
+    let n = as_f64(counts.len());
+    if total == 0 || counts.len() < 2 {
+        return 0.0;
+    }
+    let weighted: f64 = (counts.iter().enumerate())
+        .map(|(rank, &count)| (2.0 * as_f64(rank + 1) - n - 1.0) * as_f64(count))
+        .sum();
+    weighted / ((n - 1.0) * as_f64(total))
 }
 
 /// What finding a relevant item at this rank is worth: 1 at the top (rank 0), then less and less.
@@ -306,6 +338,21 @@ pub struct RankingReport {
     /// Lower means less obvious recommendations. It is always 0 from [`evaluate_new_items`], as
     /// nobody in `train` chose a new item.
     pub popularity: f64,
+    /// How surprising the recommended items were, in bits: `-log2` of each one's popularity,
+    /// averaged like it. 0 if nothing was recommended.
+    ///
+    /// It rewards the long tail more than [`popularity`](Self::popularity) does: an item chosen by
+    /// 1 user in 1,024 is worth 10 bits, one chosen by half of them 1 bit. An item nobody in
+    /// `train` chose counts as if one user had.
+    pub novelty: f64,
+    /// How unevenly recommendations were spread over the items they could come from, as a Gini
+    /// index: 0 if every item was recommended equally often, 1 if one item got them all.
+    ///
+    /// The items are those in `train`, or for [`evaluate_new_items`] the new ones in `test`,
+    /// and any others that were recommended. Unlike [`n_recommended`](Self::n_recommended), it
+    /// tells a model that sends most of its recommendations to a few hits from one that spreads
+    /// them out.
+    pub concentration: f64,
     /// How many users were scored.
     pub n_users: usize,
     /// How many users in the test data were not.
@@ -321,13 +368,16 @@ impl fmt::Display for RankingReport {
             ndcg,
             n_recommended,
             popularity,
+            novelty,
+            concentration,
             n_users,
             n_skipped,
         } = self;
         write!(
             f,
             "recall@{k} {recall:.3}, hit rate@{k} {hit_rate:.3}, NDCG@{k} {ndcg:.3}, \
-             {n_recommended} items recommended, popularity {popularity:.3} \
+             {n_recommended} items recommended, popularity {popularity:.3}, \
+             novelty {novelty:.2} bits, concentration {concentration:.3} \
              ({n_users} users, {n_skipped} skipped)"
         )
     }

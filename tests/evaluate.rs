@@ -100,6 +100,13 @@ fn only_new_items_count_when_measuring_them() {
     assert_close(report.recall, 0.5);
     assert_eq!(report.n_recommended, 2);
     assert_close(report.popularity, 0.0);
+    // Nobody in training chose them, so each counts as chosen by 1 of the 4 users: 2 bits. The
+    // new items are y and z, and x and z were recommended once each: counts 0, 1 and 1.
+    assert_close(report.novelty, 2.0);
+    assert_close(
+        report.concentration,
+        (-2.0 * 0.0 + 0.0 * 1.0 + 2.0 * 1.0) / (2.0 * 2.0),
+    );
 
     let result = evaluate_new_items(&model, &train(), &test, 0);
     assert!(matches!(
@@ -143,6 +150,40 @@ fn breadth_and_popularity_cover_every_item_recommended_to_the_users_scored() {
     // a, b and e. Of the 4 users in training, 3 chose a and 1 each of the rest.
     assert_eq!(report.n_recommended, 3);
     assert_close(report.popularity, (0.75 + 0.25 + 0.25) / 3.0);
+    assert_close(report.novelty, (-0.75_f64.log2() + 2.0 + 2.0) / 3.0);
+    // a, b and e once each, c and d never: counts 0, 0, 1, 1, 1.
+    let weights = [-4.0, -2.0, 0.0, 2.0, 4.0];
+    let counts = [0.0, 0.0, 1.0, 1.0, 1.0];
+    let weighted: f64 = weights.iter().zip(counts).map(|(w, c)| w * c).sum();
+    assert_close(report.concentration, weighted / (4.0 * 3.0));
+}
+
+#[test]
+fn concentration_is_1_when_everyone_gets_the_same_item_and_0_when_shared_equally() {
+    // Everyone who has a history is recommended e, out of the 5 items in training.
+    let test = Interactions::implicit([(1, 'e'), (2, 'e'), (3, 'e')]);
+    let report = evaluate(&Fixed(&['e']), &train(), &test, 1).unwrap();
+    assert_close(report.concentration, 1.0);
+    // Two users, a different item each, from a catalogue of exactly those two.
+    let train = Interactions::implicit([(1, 'a'), (2, 'b')]);
+    let test = Interactions::implicit([(1, 'b'), (2, 'a')]);
+    let report = evaluate(&TheOther, &train, &test, 1).unwrap();
+    assert_close(report.concentration, 0.0);
+}
+
+/// Recommends whichever of `a` and `b` the user hasn't seen: `b` after `a`, `a` otherwise.
+struct TheOther;
+
+impl Recommend<char> for TheOther {
+    fn rank<'a>(&'a self, history: &[char]) -> Ranking<'a, char> {
+        let items: &'static [char] = if history.contains(&'a') {
+            &['b']
+        } else {
+            &['a']
+        };
+        let recommendation = |item| Recommendation { item, score: 1.0 };
+        Box::new(items.iter().map(recommendation))
+    }
 }
 
 #[test]
@@ -151,4 +192,6 @@ fn nothing_recommended_has_no_popularity() {
     let report = evaluate(&Fixed(&[]), &train(), &test, 2).unwrap();
     assert_eq!(report.n_recommended, 0);
     assert_close(report.popularity, 0.0);
+    assert_close(report.novelty, 0.0);
+    assert_close(report.concentration, 0.0);
 }
