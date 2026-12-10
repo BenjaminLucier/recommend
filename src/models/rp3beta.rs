@@ -1,3 +1,4 @@
+use crate::format::Format;
 use std::hash::Hash;
 
 use crate::check::{at_least_one, not_empty};
@@ -117,6 +118,7 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for RP3beta {
             total * n_users[item].powf(-alpha) / n_users[other].powf(beta)
         };
         Ok(FittedRP3beta {
+            format: Format,
             neighbors: ItemNeighbors::learn(data, self.n_neighbors, from_user, similarity),
         })
     }
@@ -127,12 +129,15 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for RP3beta {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(
-        transparent,
-        bound(deserialize = "I: serde::Deserialize<'de> + Clone + Eq + Hash")
-    )
+    serde(bound(deserialize = "I: serde::Deserialize<'de> + Clone + Eq + Hash"))
 )]
 pub struct FittedRP3beta<I> {
+    /// The version of the saved format.
+    #[cfg_attr(
+        not(feature = "serde"),
+        expect(dead_code, reason = "only saving and loading read it")
+    )]
+    format: Format,
     neighbors: ItemNeighbors<I>,
 }
 

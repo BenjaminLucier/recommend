@@ -1,3 +1,4 @@
+use crate::format::Format;
 use std::hash::Hash;
 
 use faer::Mat;
@@ -118,6 +119,7 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for EASE {
             reason: "is too small for this data",
         })?;
         Ok(FittedEASE {
+            format: Format,
             weights: ItemWeights::new(data.item_ids().clone(), weights(&inverse)),
         })
     }
@@ -160,12 +162,15 @@ fn weights(inverse: &Mat<f64>) -> Vec<f32> {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(
-        transparent,
-        bound(deserialize = "I: serde::Deserialize<'de> + Clone + Eq + Hash")
-    )
+    serde(bound(deserialize = "I: serde::Deserialize<'de> + Clone + Eq + Hash"))
 )]
 pub struct FittedEASE<I> {
+    /// The version of the saved format.
+    #[cfg_attr(
+        not(feature = "serde"),
+        expect(dead_code, reason = "only saving and loading read it")
+    )]
+    format: Format,
     weights: ItemWeights<I>,
 }
 

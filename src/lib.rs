@@ -148,14 +148,16 @@
 //!   threads.
 //! - The `serde` feature saves fitted models, their settings and evaluation reports, and loads them
 //!   again, in any format serde supports.
-//!   Use a binary one for [`EASE`], whose weights are large. While this crate is `0.0.x`, load a
-//!   model with the version that saved it.
+//!   Use a binary one for [`EASE`], whose weights are large. A saved model records the number of
+//!   its format, and later versions keep loading it. Models saved by 0.0.12 or earlier have no
+//!   number and have to be fitted again.
 
 mod check;
 mod error;
 mod evaluate;
 mod fallback;
 mod feedback;
+mod format;
 mod ids;
 mod interactions;
 mod maths;

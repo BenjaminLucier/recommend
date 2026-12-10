@@ -1,3 +1,4 @@
+use crate::format::Format;
 use std::collections::HashSet;
 use std::hash::Hash;
 
@@ -253,6 +254,7 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for NextItem {
             reason: "is too small for this data",
         })?;
         Ok(FittedNextItem {
+            format: Format,
             transitions: ItemWeights::new(data.item_ids().clone(), weights),
             recency,
         })
@@ -267,6 +269,12 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for NextItem {
     serde(bound(deserialize = "I: serde::Deserialize<'de> + Clone + Eq + Hash"))
 )]
 pub struct FittedNextItem<I> {
+    /// The version of the saved format.
+    #[cfg_attr(
+        not(feature = "serde"),
+        expect(dead_code, reason = "only saving and loading read it")
+    )]
+    format: Format,
     /// Row `i` is what having chosen item `i` most recently adds to every item's score.
     transitions: ItemWeights<I>,
     recency: Recency,
