@@ -1,5 +1,5 @@
 ---
-code: [src/traits.rs, src/models/popularity.rs, src/models/item_knn.rs, src/models/rp3beta.rs, src/models/item_neighbors.rs, src/models/ease.rs, src/models/next_item.rs, src/models/item_weights.rs, src/models/als.rs, src/models/new_items.rs, src/fallback.rs, src/scored.rs]
+code: [src/traits.rs, src/models/popularity.rs, src/models/item_knn.rs, src/models/rp3beta.rs, src/models/item_neighbors.rs, src/models/ease.rs, src/models/next_item.rs, src/models/item_weights.rs, src/models/als.rs, src/models/als/longest_first.rs, src/models/new_items.rs, src/fallback.rs, src/scored.rs]
 tests: [tests/popularity.rs, tests/item_knn.rs, tests/rp3beta.rs, tests/ease.rs, tests/next_item.rs, tests/als.rs, tests/production.rs]
 ---
 # Recommending
@@ -83,6 +83,13 @@ it counts as 1.
 and a little worse on ml-20m. On Gowalla check-ins, split by time, 0 did three times as well as 0.5
 and better than `ALS`: popular places are where people go next. The default is 0.5, which is never
 far behind `ItemKNN`.
+
+`ALS` doesn't score every item of a big catalogue to recommend. From 10,000 items it scores the
+items with the longest factors first: no item can score more than its length times the user's, so
+once the best so far beat that for the next item, they are final. On gowalla's 1.2 million places it
+scores about 4,000, and recommends 94 times faster. The ranking is exactly what scoring every item
+would give, and `score` works its products out the same way, so the two agree. Below 10,000 items
+nearly all of them have to be scored anyway, and scoring them in one go is quicker.
 
 `NextItem` is the transition half of SLIST. The other half, which is like `EASE`, made it no better
 on MovieLens 1M, so it was left out.
