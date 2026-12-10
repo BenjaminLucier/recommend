@@ -91,6 +91,48 @@
 //! Each setting is a full fit and evaluation, so try a few values far apart first, then look closer
 //! around the best. With several settings, nest the loops or use `flat_map`.
 //!
+//! # People the model hasn't seen
+//!
+//! Models recommend from a history, so they work for people who weren't in the data they were
+//! fitted on. To measure that, fit on some people and keep the others back. Each newcomer shows
+//! the model their first items, and it has to find the rest.
+//!
+//! [`evaluate`] takes each person's history from its `train` argument, so pass it the rows the
+//! model was fitted on with the newcomers' first items added. The popularity and novelty in the
+//! report then count everyone.
+//!
+//! ```
+//! use std::ops::Range;
+//!
+//! use recommend::{Fit, Interactions, RP3beta, evaluate};
+//!
+//! // Oldest first. The model will only see the first four people.
+//! let histories = [
+//!     ("ana", ["alien", "it", "saw", "jaws"]),
+//!     ("ben", ["grease", "cats", "annie", "hair"]),
+//!     ("cleo", ["saw", "jaws", "alien", "it"]),
+//!     ("dan", ["cats", "hair", "grease", "annie"]),
+//!     ("eve", ["it", "saw", "jaws", "alien"]),
+//!     ("fay", ["hair", "annie", "cats", "grease"]),
+//! ];
+//! let (known, newcomers) = histories.split_at(4);
+//! // Each person's items at these steps, as rows.
+//! let rows = |people: &[(&'static str, [&'static str; 4])], steps: Range<usize>| -> Vec<_> {
+//!     (people.iter())
+//!         .flat_map(|(user, items)| items[steps.clone()].iter().map(move |item| (*user, *item)))
+//!         .collect()
+//! };
+//!
+//! let model = RP3beta::new().fit(&Interactions::implicit(rows(known, 0..4)))?;
+//!
+//! // Each newcomer shows their first two items.
+//! let shown = Interactions::implicit(rows(known, 0..4).into_iter().chain(rows(newcomers, 0..2)));
+//! let hidden = Interactions::implicit(rows(newcomers, 2..4));
+//! let report = evaluate(&model, &shown, &hidden, 2)?;
+//! assert_eq!((report.recall, report.n_users), (1.0, 2));
+//! # Ok::<(), recommend::RecommendError>(())
+//! ```
+//!
 //! # In production
 //!
 //! - [`rank`](Recommend::rank) is an iterator over everything a model suggests, best first. Use
