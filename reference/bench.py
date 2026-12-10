@@ -398,6 +398,12 @@ def bench_ratings(name: str) -> None:
 def main() -> None:
     names = sys.argv[1:] or list(SOURCES)
     manifest = HERE / "rust/Cargo.toml"
+    # release-plz bumps the crate's version but not this lock file, which belongs to a workspace of
+    # its own. Catch up with the crate, and only the crate: everything else stays as locked.
+    subprocess.run(
+        ["cargo", "update", "--quiet", "--package", "recommend", "--manifest-path", manifest],
+        check=True,
+    )
     subprocess.run(
         ["cargo", "build", "--release", "--locked", "--quiet", "--manifest-path", manifest],
         check=True,
