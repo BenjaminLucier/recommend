@@ -1,5 +1,5 @@
 ---
-code: [src/evaluate.rs]
+code: [src/evaluate.rs, src/lib.rs]
 tests: [tests/evaluate.rs]
 ---
 # Evaluating
@@ -33,7 +33,15 @@ new items with the new ones each user went on to choose.
 - It uses every core, and the result is the same however many there are.
 - If every user is skipped, it is an error, not a score of 0.
 
+## Tuning
+There is no tuning function: it is a loop over settings, shown in the crate docs. Settings are
+chosen on a validation set held out of the training data, with `split_last` called a second time,
+and the winner is fitted again on all of the training data before the test. The test data is used
+once, at the end.
+
 ## Not obvious
+- A tuning function would only wrap a few lines of plain Rust and hide which split it used.
+- Choosing the best of many settings on the test data makes the result look better than it is.
 - Accuracy alone can't tell a model that recommends the same hits to everyone from one that finds
   each person something less obvious. The number of items and their popularity can. On ml-1m,
   `ALS` reaches 1,206 films with an average popularity of 0.15, and `RP3beta` 338 with 0.28.

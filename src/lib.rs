@@ -46,6 +46,51 @@
 //! [`FittedALS::with_new_items`] adds items nobody has chosen yet, from tags such as genres.
 //! [`evaluate_new_items`] measures how well they are recommended.
 //!
+//! # Tuning
+//!
+//! Choose settings on a validation set held out of the training data, never on the test data: the
+//! best of many tries on the test data looks better than it is. Hold out each user's last item
+//! twice, try each setting, then fit the winner on all of the training data for the final score.
+//!
+//! ```
+//! use recommend::{Fit, Interactions, RP3beta, evaluate};
+//!
+//! // Two crowds: one watches horror, the other musicals. Oldest first.
+//! let histories = [
+//!     ("ana", ["alien", "it", "saw", "jaws"]),
+//!     ("ben", ["it", "alien", "jaws", "saw"]),
+//!     ("cleo", ["saw", "jaws", "alien", "it"]),
+//!     ("dan", ["grease", "cats", "annie", "hair"]),
+//!     ("eve", ["cats", "hair", "grease", "annie"]),
+//!     ("fay", ["annie", "grease", "hair", "cats"]),
+//!     ("gus", ["alien", "grease", "jaws", "it"]),
+//! ];
+//! let data = Interactions::implicit(
+//!     histories.iter().flat_map(|(user, items)| items.iter().map(move |item| (*user, *item))),
+//! );
+//! let (train, test) = data.split_last(1);
+//! let (fit_on, validate_on) = train.split_last(1);
+//!
+//! let mut tried = Vec::new();
+//! for beta in [0.0, 0.25, 0.5, 1.0] {
+//!     let model = RP3beta::new().with_beta(beta).fit(&fit_on)?;
+//!     tried.push((beta, evaluate(&model, &fit_on, &validate_on, 2)?));
+//! }
+//! let (beta, _) = tried
+//!     .iter()
+//!     .max_by(|(_, a), (_, b)| a.ndcg.total_cmp(&b.ndcg))
+//!     .expect("at least one setting was tried");
+//!
+//! let model = RP3beta::new().with_beta(*beta).fit(&train)?;
+//! let report = evaluate(&model, &train, &test, 2)?;
+//! println!("beta {beta}: {report}");
+//! # assert_eq!((*beta, report.recall, report.n_users), (1.0, 1.0, 7));
+//! # Ok::<(), recommend::RecommendError>(())
+//! ```
+//!
+//! Each setting is a full fit and evaluation, so try a few values far apart first, then look closer
+//! around the best. With several settings, nest the loops or use `flat_map`.
+//!
 //! # In production
 //!
 //! - [`rank`](Recommend::rank) is an iterator over everything a model suggests, best first. Use
