@@ -13,8 +13,9 @@ items, with `split_last`, is the common alternative. The report has recall, hit 
 many different items were recommended, how popular and how novel they were, how unevenly
 recommendations were spread over the catalogue, and how many users were scored and skipped.
 
-New items, which aren't in the training data, have their own function, and so does the very next item, for models where order matters. The first compares the model's k best
-new items with the new ones each user went on to choose.
+New items, which aren't in the training data, have their own function, and so does the very next
+item, for models where order matters. The first compares the model's k best new items with the new
+ones each user went on to choose.
 
 ## Rules
 - An item is relevant if the user chose it in the test data, hadn't before, and it is in the
@@ -44,6 +45,11 @@ chosen on a validation set held out of the training data, with `split_last` call
 and the winner is fitted again on all of the training data before the test. The test data is used
 once, at the end.
 
+## People the model hasn't seen
+Also shown in the crate docs, not a function. Fit on some people and keep the others back. The
+`train` given to `evaluate` is the fitted rows plus each newcomer's first items, and `test` is the
+rest of theirs. Nothing else is needed, because models recommend from a history.
+
 ## Not obvious
 - A tuning function would only wrap a few lines of plain Rust and hide which split it used.
 - Choosing the best of many settings on the test data makes the result look better than it is.
@@ -57,3 +63,8 @@ once, at the end.
 - Models always rank everything they know. Ranking a small random sample is faster, but can put a
   worse model ahead.
 - There is no random split, because it lets the model learn from the future.
+- There are no timestamps in `Interactions` and no time-cutoff split. Rows come oldest first, so
+  cutting them at one moment is `split_at` on the caller's own rows, and decay by age is a weight.
+- A blend of `NextItem` with an order-free part, as in SLIST, was tried on ml-1m. At its best it
+  raised the hit rate@10 from 0.277 to 0.285, within noise and no more than tuning `decay` gains,
+  so it isn't offered.

@@ -50,7 +50,8 @@ use crate::{Explicit, Interactions, Predict, Recommend, RecommendError, Recommen
 ///
 /// Users with no history in `train`, and users with no relevant items. An item that isn't in
 /// `train` is never relevant, because no model fitted on `train` could recommend it. So the scores
-/// say nothing about new users or new items.
+/// say nothing about new items. For people the model wasn't fitted on, see the
+/// [crate docs](crate#people-the-model-hasnt-seen).
 ///
 /// If a model can add new items, evaluate it before it does: each one it recommends here is a miss.
 /// Use [`evaluate_new_items`] for those.
