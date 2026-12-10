@@ -8,6 +8,12 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.11](https://github.com/BenjaminLucier/recommend/compare/v0.0.10...v0.0.11) - 2026-12-10
+
+### Other
+
+- rank big catalogues in ALS without scoring every item ([#26](https://github.com/BenjaminLucier/recommend/pull/26))
+
 ## [0.0.10](https://github.com/BenjaminLucier/recommend/compare/v0.0.9...v0.0.10) - 2026-12-10
 
 ### Added
