@@ -224,3 +224,27 @@ fn tags_can_come_one_by_one_and_repeats_count_once() {
     let expected: Vec<(char, f64)> = expected.iter().map(|r| (*r.item, r.score)).collect();
     assert_ranked(&model.recommend(&['a'], 10), &expected);
 }
+
+#[test]
+fn rankings_of_big_catalogues_give_the_same_as_scoring_every_item_and_sorting() {
+    // 2,000 users with overlapping tastes over 12,000 items: enough items that a ranking scores
+    // the ones with the longest factors first.
+    let pairs = (0..2_000_u32)
+        .flat_map(|user| (0..12_u32).map(move |step| (user, (user * 6 + step * 17) % 12_000)));
+    let data = Interactions::implicit(pairs);
+    assert!(data.n_items() >= 10_000);
+    let model = ALS::new().with_n_factors(16).fit(&data).unwrap();
+    let items: Vec<u32> = data.items().to_vec();
+    for user in [0_u32, 17, 999, 1_999] {
+        let history: Vec<u32> = data.history(&user).unwrap().copied().collect();
+        let ranked: Vec<(u32, f64)> = model.rank(&history).map(|r| (*r.item, r.score)).collect();
+        let mut sorted: Vec<(usize, u32, f64)> = (items.iter().enumerate())
+            .zip(model.score(&history, &items))
+            .filter_map(|((number, &item), score)| Some((number, item, score?)))
+            .collect();
+        sorted.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
+        let sorted: Vec<(u32, f64)> = sorted.into_iter().map(|(_, item, s)| (item, s)).collect();
+        assert_ne!(ranked, []);
+        assert_eq!(ranked, sorted);
+    }
+}

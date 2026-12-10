@@ -13,6 +13,10 @@ use crate::models::new_items::{gather, guess_factors};
 use crate::scored::{positive_ranking, positive_scores};
 use crate::{Fit, Interactions, Ranking, Recommend, RecommendError, Result};
 
+mod longest_first;
+
+use longest_first::{LongestFirst, dot};
+
 /// Learns a short list of numbers, called factors, for every user and item, so that people's
 /// factors match those of the items they choose.
 ///
@@ -68,6 +72,10 @@ pub struct ALS {
     weight_power: f64,
     seed: u64,
 }
+
+/// From how many items a ranking scores the longest items first and stops when the rest can't beat
+/// them. Below this, scoring every item in one go is quicker.
+const LONGEST_FIRST_FROM: usize = 10_000;
 
 /// How much an interaction's weight counts, to begin with.
 const WEIGHT_POWER: f64 = 0.5;
@@ -213,10 +221,7 @@ impl<U, I: Clone> Fit<Interactions<U, I>> for ALS {
                 reason: "is too small or too large for this data",
             })?;
         }
-        Ok(FittedALS {
-            items: data.item_ids().clone(),
-            factors: items,
-        })
+        Ok(FittedALS::new(data.item_ids().clone(), items))
     }
 }
 
@@ -371,6 +376,9 @@ impl Factors {
 pub struct FittedALS<I> {
     items: Ids<I>,
     factors: Factors,
+    /// Follows from the factors, for big catalogues only.
+    #[cfg_attr(feature = "serde", serde(skip_serializing))]
+    longest_first: Option<LongestFirst>,
 }
 
 /// A saved [`FittedALS`], before it is checked.
@@ -390,10 +398,7 @@ impl<I> TryFrom<SavedALS<I>> for FittedALS<I> {
         if saved.factors.n_rows() != saved.items.as_slice().len() {
             return Err("the factors don't match the items");
         }
-        Ok(Self {
-            items: saved.items,
-            factors: saved.factors,
-        })
+        Ok(Self::new(saved.items, saved.factors))
     }
 }
 
@@ -448,7 +453,9 @@ impl<I: Clone + Eq + Hash> FittedALS<I> {
         T: Clone + Eq + Hash,
         S: IntoIterator<Item = T>,
     {
-        let Self { mut items, factors } = self;
+        let Self {
+            mut items, factors, ..
+        } = self;
         let (tagged, tags) = gather(tags);
 
         let width = factors.width;
@@ -484,18 +491,20 @@ impl<I: Clone + Eq + Hash> FittedALS<I> {
         let mut rows = factors.rows;
         let guesses = guess_factors(&known, &known_factors, width, n_tags, &new);
         rows.extend(guesses.into_iter().map(narrow));
-        Ok(Self {
-            items,
-            factors: Factors::new(rows, width, factors.penalty),
-        })
+        Ok(Self::new(items, Factors::new(rows, width, factors.penalty)))
     }
 }
 
 impl<I: Clone + Eq + Hash> Recommend<I> for FittedALS<I> {
     fn rank<'a>(&'a self, history: &[I]) -> Ranking<'a, I> {
-        match self.scores(history) {
-            Some(scores) => positive_ranking(scores, self.items.as_slice()),
-            None => Box::new(std::iter::empty()),
+        let known = self.items.find_all(history);
+        let Some(user) = self.user_factors(&known) else {
+            return Box::new(std::iter::empty());
+        };
+        let items = self.items.as_slice();
+        match &self.longest_first {
+            Some(longest_first) => longest_first.rank(&self.factors.rows, user, known, items),
+            None => positive_ranking(self.products(&user, &known), items),
         }
     }
 
@@ -507,21 +516,50 @@ impl<I: Clone + Eq + Hash> Recommend<I> for FittedALS<I> {
     }
 }
 
-impl<I: Clone + Eq + Hash> FittedALS<I> {
-    /// Every item's score for this history, and 0 for the ones in it. `None` if the history has no
-    /// known items, which gets nothing.
-    fn scores(&self, history: &[I]) -> Option<Vec<f32>> {
-        let known = self.items.find_all(history);
+impl<I> FittedALS<I> {
+    fn new(items: Ids<I>, factors: Factors) -> Self {
+        let big = factors.n_rows() >= LONGEST_FIRST_FROM;
+        let longest_first = big.then(|| LongestFirst::new(&factors.rows, factors.width));
+        Self {
+            items,
+            factors,
+            longest_first,
+        }
+    }
+
+    /// Every item's product with the user's factors, and 0 for the `known` items. Worked out as
+    /// [`LongestFirst`] does when there is one, so a ranking and its scores agree exactly.
+    fn products(&self, user: &[f32], known: &[usize]) -> Vec<f32> {
+        let mut products = match self.longest_first {
+            Some(_) => (self.factors.rows.chunks_exact(self.factors.width))
+                .map(|row| dot(row, user))
+                .collect(),
+            None => self.factors.products(user),
+        };
+        for &item in known {
+            products[item] = 0.0;
+        }
+        products
+    }
+
+    /// The factors of someone who chose these items, by number. `None` if there are none, which
+    /// gets nothing.
+    fn user_factors(&self, known: &[usize]) -> Option<Vec<f32>> {
         if known.is_empty() {
             return None;
         }
         // Fitting solved the same equations for everyone in the data, so this failing is next to
         // impossible. If it does, there is nothing to suggest.
-        let user = self.factors.solve(&known, &vec![1.0; known.len()])?;
-        let mut scores = self.factors.products(&user);
-        for item in known {
-            scores[item] = 0.0;
-        }
-        Some(scores)
+        self.factors.solve(known, &vec![1.0; known.len()])
+    }
+}
+
+impl<I: Clone + Eq + Hash> FittedALS<I> {
+    /// Every item's score for this history, and 0 for the ones in it. `None` if the history has no
+    /// known items, which gets nothing.
+    fn scores(&self, history: &[I]) -> Option<Vec<f32>> {
+        let known = self.items.find_all(history);
+        let user = self.user_factors(&known)?;
+        Some(self.products(&user, &known))
     }
 }
