@@ -8,6 +8,16 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.10](https://github.com/BenjaminLucier/recommend/compare/v0.0.9...v0.0.10) - 2026-12-10
+
+### Added
+
+- report novelty and concentration ([#24](https://github.com/BenjaminLucier/recommend/pull/24))
+
+### Other
+
+- show how to tune a model's settings ([#23](https://github.com/BenjaminLucier/recommend/pull/23))
+
 ## [0.0.9](https://github.com/BenjaminLucier/recommend/compare/v0.0.8...v0.0.9) - 2026-12-10
 
 ### Added
