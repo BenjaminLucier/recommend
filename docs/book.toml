@@ -6,6 +6,9 @@ language = "en"
 src = "src"
 
 [output.html]
+# The book is served from https://benjaminlucier.github.io/recommend/, so the 404 page
+# links from there.
+site-url = "/recommend/"
 git-repository-url = "https://github.com/BenjaminLucier/recommend"
 additional-js = ["mermaid.min.js", "mermaid-init.js"]
 
