@@ -8,6 +8,16 @@ the commit history.
 
 ## [Unreleased]
 
+## [0.0.12](https://github.com/BenjaminLucier/recommend/compare/v0.0.11...v0.0.12) - 2026-12-10
+
+### Added
+
+- [**breaking**] tidy the API: share models, save settings, drop similar_items ([#29](https://github.com/BenjaminLucier/recommend/pull/29))
+
+### Other
+
+- show how to evaluate people the model hasn't seen ([#28](https://github.com/BenjaminLucier/recommend/pull/28))
+
 ## [0.0.11](https://github.com/BenjaminLucier/recommend/compare/v0.0.10...v0.0.11) - 2026-12-10
 
 ### Other
