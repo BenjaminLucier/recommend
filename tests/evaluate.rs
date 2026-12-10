@@ -96,8 +96,10 @@ fn only_new_items_count_when_measuring_them() {
     let model = Fixed(&['b', 'x', 'c', 'z', 'y']);
     let report = evaluate_new_items(&model, &train(), &test, 2).unwrap();
     assert_eq!((report.n_users, report.n_skipped), (1, 2));
-    // Its two best new items are x and z.
+    // Its two best new items are x and z, which nobody in training chose.
     assert_close(report.recall, 0.5);
+    assert_eq!(report.n_recommended, 2);
+    assert_close(report.popularity, 0.0);
 
     let result = evaluate_new_items(&model, &train(), &test, 0);
     assert!(matches!(
@@ -115,4 +117,38 @@ fn only_the_very_next_item_counts_when_predicting_it() {
     assert_close(report.recall, 1.0);
     assert_close(report.hit_rate, 1.0);
     assert_close(report.ndcg, 1.0 / 3_f64.log2());
+}
+
+/// Recommends `a` and `b` to whoever has seen `a`, and `e` to everyone else.
+struct ByHistory;
+
+impl Recommend<char> for ByHistory {
+    fn rank<'a>(&'a self, history: &[char]) -> Ranking<'a, char> {
+        let items: &'static [char] = if history.contains(&'a') {
+            &['a', 'b']
+        } else {
+            &['e']
+        };
+        let recommendation = |item| Recommendation { item, score: 1.0 };
+        Box::new(items.iter().map(recommendation))
+    }
+}
+
+#[test]
+fn breadth_and_popularity_cover_every_item_recommended_to_the_users_scored() {
+    // 1 and 9 are scored; 2 has nothing relevant and 7 no history, so their lists don't count.
+    let test = Interactions::implicit([(1, 'c'), (9, 'a'), (2, 'a'), (7, 'b')]);
+    let report = evaluate(&ByHistory, &train(), &test, 2).unwrap();
+    assert_eq!((report.n_users, report.n_skipped), (2, 2));
+    // a, b and e. Of the 4 users in training, 3 chose a and 1 each of the rest.
+    assert_eq!(report.n_recommended, 3);
+    assert_close(report.popularity, (0.75 + 0.25 + 0.25) / 3.0);
+}
+
+#[test]
+fn nothing_recommended_has_no_popularity() {
+    let test = Interactions::implicit([(1, 'b')]);
+    let report = evaluate(&Fixed(&[]), &train(), &test, 2).unwrap();
+    assert_eq!(report.n_recommended, 0);
+    assert_close(report.popularity, 0.0);
 }

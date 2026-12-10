@@ -70,6 +70,22 @@ def metrics(
     return float((hits / n_relevant[scored]).mean()), float((gains / best).mean())
 
 
+def breadth(
+    users: np.ndarray, items: np.ndarray, relevant: csr_matrix, popularity: np.ndarray
+) -> tuple[int, float]:
+    """How many different items the users scored were recommended, and how popular those
+    recommendations were on average, written separately from evaluate."""
+    scored = np.diff(relevant.indptr)[users] > 0
+    items = items[scored]
+    return len(np.unique(items)), float(popularity[items].mean()) if len(items) else 0.0
+
+
+def item_popularity(histories: csr_matrix) -> np.ndarray:
+    """The share of users in training who chose each item."""
+    n_train_users = np.count_nonzero(np.diff(histories.indptr))
+    return np.bincount(histories.indices, minlength=histories.shape[1]) / n_train_users
+
+
 def relevant_items(train: np.ndarray, test: np.ndarray, shape: tuple[int, int]) -> csr_matrix:
     """What each user chose in the test data that is new to them and known from training."""
     known_user, known_item = np.zeros(shape[0], bool), np.zeros(shape[1], bool)
@@ -137,20 +153,29 @@ def check_rp3(
         (similar["score"], (similar["key"], similar["item"])), shape=(n_items, n_items)
     )
     expected = expected_scores(histories, matrix, users)
-    return similarity_gap, *check_model(folder / "rp3.bin", report, expected, relevant)
+    popularity = item_popularity(histories)
+    return similarity_gap, *check_model(folder / "rp3.bin", report, expected, relevant, popularity)
 
 
 def check_model(
-    path: Path, report: dict, expected: np.ndarray, relevant: csr_matrix
+    path: Path, report: dict, expected: np.ndarray, relevant: csr_matrix, popularity: np.ndarray
 ) -> tuple[float, float]:
-    """The largest differences in the recommendations' scores, and in their recall and NDCG."""
+    """The largest differences in the recommendations' scores, and in their recall, NDCG, number
+    of items and popularity."""
     recommended = np.fromfile(path, RECORD)
     users = recommended["key"]
     score_gap = np.abs(top(users, recommended["score"], len(expected), K) - expected).max()
     starts = np.flatnonzero(np.diff(users, prepend=-1))
     ranks = np.arange(len(users)) - np.repeat(starts, np.diff(starts, append=len(users)))
     recall, ndcg = metrics(users, recommended["item"], ranks, relevant)
-    return score_gap, max(abs(recall - report["recall"]), abs(ndcg - report["ndcg"]))
+    n_recommended, mean_popularity = breadth(users, recommended["item"], relevant, popularity)
+    metric_gap = max(
+        abs(recall - report["recall"]),
+        abs(ndcg - report["ndcg"]),
+        abs(n_recommended - report["n_recommended"]),
+        abs(mean_popularity - report["popularity"]),
+    )
+    return score_gap, metric_gap
 
 
 def bench(name: str) -> None:
@@ -166,6 +191,7 @@ def bench(name: str) -> None:
     pairs = np.unique(train, axis=0)
     histories = csr_matrix((np.ones(len(pairs)), pairs.T), shape=(n_users, n_items))
     relevant = relevant_items(train, test, (n_users, n_items))
+    popularity = item_popularity(histories)
     similar = np.fromfile(folder / "similar.bin", RECORD)
     theirs = np.load(folder / "implicit.npz")
 
@@ -180,17 +206,29 @@ def bench(name: str) -> None:
         (similar["score"], (similar["key"], similar["item"])), shape=(n_items, n_items)
     )
     expected = expected_scores(histories, matrix, theirs["users"])
-    gaps = [similarity_gap, *check_model(folder / "knn.bin", knn["report"], expected, relevant)]
+    gaps = [
+        similarity_gap,
+        *check_model(folder / "knn.bin", knn["report"], expected, relevant, popularity),
+    ]
     differ = max(gaps) > 1e-9
 
     rows, ranks = np.nonzero(theirs["items"] >= 0)
-    implicit_recall, implicit_ndcg = metrics(
-        theirs["users"][rows], theirs["items"][rows, ranks], ranks, relevant
-    )
+    their_users, their_items = theirs["users"][rows], theirs["items"][rows, ranks]
+    implicit_recall, implicit_ndcg = metrics(their_users, their_items, ranks, relevant)
+    implicit_n, implicit_popularity = breadth(their_users, their_items, relevant, popularity)
     results = [
         ("`Popularity`", knn["popularity"], None),
         ("`ItemKNN`", knn["report"], knn),
-        ("implicit's kNN", {"recall": implicit_recall, "ndcg": implicit_ndcg}, implicit),
+        (
+            "implicit's kNN",
+            {
+                "recall": implicit_recall,
+                "ndcg": implicit_ndcg,
+                "n_recommended": implicit_n,
+                "popularity": implicit_popularity,
+            },
+            implicit,
+        ),
     ]
 
     print(
@@ -208,7 +246,7 @@ def bench(name: str) -> None:
     if name in EASE_DATASETS:
         ease = run(binary, folder, str(K), "ease", str(L2))
         expected = expected_ease_scores(histories, theirs["users"])
-        gaps = check_model(folder / "ease.bin", ease["report"], expected, relevant)
+        gaps = check_model(folder / "ease.bin", ease["report"], expected, relevant, popularity)
         # Its weights are f32, so its scores are only that close.
         differ |= gaps[0] > 1e-5 or gaps[1] > 1e-9
         results.append(("`EASE`", ease["report"], ease))
@@ -233,13 +271,16 @@ def bench(name: str) -> None:
         _, first = np.unique(train[:, 1], return_index=True)
         appeared = train[np.sort(first), 1]
         expected = expected_als_scores(histories[:, appeared], theirs["users"])
-        gaps = check_model(folder / "als.bin", ours["report"], expected, relevant)
+        gaps = check_model(folder / "als.bin", ours["report"], expected, relevant, popularity)
         # It rounds to f32 after every step.
         differ |= gaps[0] > 1e-4 or gaps[1] > 1e-9
         print("ALS's largest differences: score {:.1e}, metric {:.1e}".format(*gaps))
 
-    print("\n| model | recall@10 | NDCG@10 | fit | recommend, per user | peak memory |")
-    print("| --- | --- | --- | --- | --- | --- |")
+    print(
+        "\n| model | recall@10 | NDCG@10 | items | popularity | fit | recommend, per user "
+        "| peak memory |"
+    )
+    print("| --- | --- | --- | --- | --- | --- | --- | --- |")
     for label, scores, usage in results:
         cells = ["", "", ""]
         if usage:
@@ -248,7 +289,10 @@ def bench(name: str) -> None:
                 f"{usage['recommend_us']:.0f} µs",
                 f"{usage['peak_mb']:,.0f} MB",
             ]
-        print(f"| {label} | {scores['recall']:.4f} | {scores['ndcg']:.4f} | {' | '.join(cells)} |")
+        print(
+            f"| {label} | {scores['recall']:.4f} | {scores['ndcg']:.4f} "
+            f"| {scores['n_recommended']:,} | {scores['popularity']:.4f} | {' | '.join(cells)} |"
+        )
 
     if differ:
         raise SystemExit(f"{name}: results differ")

@@ -28,9 +28,10 @@ machine learning on feature data.
   `with_new_items` adds items nobody has chosen yet, from tags such as genres, without fitting
   again.
 - **`Popularity`**: the baseline to beat, and a fallback for people with no history.
-- **`evaluate`**: recall, hit rate and NDCG on what people went on to choose. `evaluate_new_items`
-  does the same for new items, and `evaluate_next` checks the very next item. `split_last` holds
-  out each user's last items to test on.
+- **`evaluate`**: recall, hit rate and NDCG on what people went on to choose, and how many
+  different items were recommended and how popular they were. `evaluate_new_items` does the same
+  for new items, and `evaluate_next` checks the very next item. `split_last` holds out each user's
+  last items to test on.
 
 For ratings:
 
