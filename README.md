@@ -10,8 +10,9 @@ Recommender systems for Rust.
 
 **Polars to production.** recommend picks up where a dataframe library such as Polars hands off, at
 plain rows of users and items, and aims to cover everything from there to recommendations running
-in production, in Rust. It is the sibling of [predict](https://predict.rs), which does the same for
-machine learning on feature data.
+in production, in Rust. It is the sibling of
+[predict](https://benjaminlucier.github.io/predict/), which does the same for machine learning on
+feature data.
 
 ## What's here
 

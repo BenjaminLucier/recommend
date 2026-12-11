@@ -6,7 +6,7 @@ interface, and evaluation that is hard to get wrong.
 **Polars to production.** It picks up where a dataframe library such as Polars
 hands off, at plain rows of who did what, and aims to cover everything from
 there to recommendations running in production, in Rust. It is the sibling of
-[predict](https://predict.rs), which does the same for machine learning on
+[predict](https://benjaminlucier.github.io/predict/), which does the same for machine learning on
 feature data.
 
 Four ideas guide it:

@@ -27,7 +27,7 @@ It needs [mdBook](https://rust-lang.github.io/mdBook/) with its Mermaid and
 KaTeX preprocessors:
 
 ```sh
-cargo install mdbook mdbook-mermaid mdbook-katex
+cargo install --locked mdbook@0.5.4 mdbook-mermaid@0.17.1 mdbook-katex@0.10.0
 mdbook serve docs --open
 ```
 
